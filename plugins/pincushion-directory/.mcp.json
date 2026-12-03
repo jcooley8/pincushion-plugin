@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "pincushion": {
+      "type": "http",
+      "url": "https://www.pincushion.io/api/mcp"
+    }
+  }
+}
