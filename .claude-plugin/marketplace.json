@@ -12,6 +12,13 @@
       "description": "Read, implement and resolve the feedback pins your team leaves on your live app.",
       "category": "development",
       "homepage": "https://www.pincushion.io/for/claude-code"
+    },
+    {
+      "name": "pincushion-directory",
+      "source": "./plugins/pincushion-directory",
+      "description": "Hosted-connector variant of Pincushion for the Claude directory: remote MCP at pincushion.io, Markdown and JSON only.",
+      "category": "development",
+      "homepage": "https://www.pincushion.io/for/claude-code"
     }
   ]
 }

@@ -1,0 +1,13 @@
+{
+  "name": "pincushion-directory",
+  "version": "1.15.0",
+  "description": "Read, implement and resolve the feedback pins your team leaves on your live app. Connects to the hosted Pincushion MCP server; skills list open pins, summarize feedback, implement approved pins and resolve them.",
+  "author": {
+    "name": "Pincushion",
+    "url": "https://www.pincushion.io"
+  },
+  "homepage": "https://www.pincushion.io/for/claude-code",
+  "repository": "https://github.com/jcooley8/pincushion-plugin",
+  "license": "MIT",
+  "keywords": ["pincushion", "visual-feedback", "mcp", "design-feedback", "qa", "code-review"]
+}
