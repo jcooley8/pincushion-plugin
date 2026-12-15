@@ -82,7 +82,9 @@ import http from 'http';
 import { createHash, createHmac } from 'crypto';
 const { createFileCaptureJournal, createPrivateCaptureReportRunner } = await import('./lib/model-free-capture-report.js');
 const { captureEvent, captureException, captureConnectFailed, shutdownPostHog, detectCi, normalizeClientName, getInstallId } = await import('./lib/posthog.js');
+const { setupMcpAnalytics, flushMcpAnalytics } = await import('./lib/mcp-analytics.js');
 const { createConnectFailureTracker } = await import('./lib/connect-failure-tracker.js');
+const { classifyConnectError, classifyHttpStatus, connectFixMessage, endpointHost, isConnectionClass } = await import('./lib/connect-error-class.js');
 const { captureFromUploadReceipt, normalizeGenerationManifest, generationReceipt, validateResponsiveCritiqueCaptures } = await import('./lib/critique-generation.js');
 const { normalizeCaptureFingerprint } = await import('./lib/deployment-reconciliation.js');
 const {
@@ -141,6 +143,7 @@ if (['--help', '-h', 'help'].includes(process.argv[2])) {
     '  capture      Capture desktop/mobile screenshots of a registered URL',
     '  claim        Claim a public crit report for your account',
     '  remote-url   Print the hosted MCP URL (add --embed-key for URL-only clients)',
+    '  doctor       Check that this machine can reach Pincushion, with the fix if not',
     '  snapshot     Save signed-in browser state for protected-page capture',
     '  mobile-wall  Capture a booted iOS simulator app into a crit wall',
     '',
@@ -213,6 +216,16 @@ if (process.argv[2] === 'remote-url' || process.argv[2] === 'mcp-url') {
     'If your MCP client accepts only a URL, run `npx -y pincushion-mcp@latest remote-url --embed-key` instead.',
   ].join('\n'));
   process.exit(0);
+}
+
+// ─── `pincushion doctor` subcommand ─────────────────────────────────────────
+// One bounded request to Pincushion's server with the saved key: prints a pass,
+// or the plain fix for what failed (DNS, timeout, TLS/proxy, rejected key)
+// with the hosted-server alternative. Exits 1 when the server can't be reached.
+if (process.argv[2] === 'doctor') {
+  const { runConnectionDoctor } = await import('./setup.mjs');
+  const result = await runConnectionDoctor({ force: true });
+  process.exit(result?.ok ? 0 : 1);
 }
 
 // ─── `pincushion setup` subcommand ───────────────────────────────────────────
@@ -824,15 +837,50 @@ function authoritativeProjectSnapshot(remoteProjects, acceptedProjectIds) {
 // A configured agent that cannot reach its account is a failed connection even
 // though the MCP handshake succeeded (lib/connect-failure-tracker.js decides
 // when). The install ID is the person: a rejected key is not a usable identity.
+// Each report carries the latest connection class (dns, timeout, tls, proxy,
+// http_401, …; lib/connect-error-class.js) plus the version, MCP client, OS
+// family and Node major — never a URL, host, key or error text.
+let lastCloudAttemptMs = null;
+let cloudConnectionProblem = null; // { connectionClass, at } while unavailable/rejected
+let lastLoggedConnectionClass = null;
 const connectFailures = createConnectFailureTracker({
-  report: (reason) => captureConnectFailed({ reason, stage: 'mcp' }),
+  report: (reason, detail) => captureConnectFailed({
+    reason,
+    stage: 'mcp',
+    detail,
+    connectionClass: detail,
+    version: PKG_VERSION,
+    client: rawMcpClientName(),
+    elapsedMs: lastCloudAttemptMs,
+  }),
   currentState: () => cloudAuthState,
   currentKey: () => cloudAuthKey,
 });
 
-function setCloudAuthState(state, { source = cloudAuthSource, key = cloudAuthKey, reason = cloudAuthReason, reconcileStartup = true } = {}) {
+// The plain fix for the current failure goes to stderr once per class (the
+// background loop retries on a backoff; repeating it would bury other logs),
+// and to tools that report the connection (get_project_identity_diagnostic,
+// connection_required) via describeCloudConnectionProblem.
+function noteCloudConnectionProblem(state, connectionClass) {
+  if (state === 'authenticated') { cloudConnectionProblem = null; lastLoggedConnectionClass = null; return; }
+  if ((state !== 'unavailable' && state !== 'rejected') || !isConnectionClass(connectionClass)) return;
+  cloudConnectionProblem = { connectionClass, at: new Date().toISOString() };
+  if (lastLoggedConnectionClass === connectionClass) return;
+  lastLoggedConnectionClass = connectionClass;
+  console.error(`[cloud-sync] ${connectFixMessage(connectionClass, { host: endpointHost(cloudSyncEndpoint()) })}`);
+}
+
+function describeCloudConnectionProblem() {
+  if (!cloudConnectionProblem || cloudAuthState === 'authenticated') return null;
+  const { connectionClass, at } = cloudConnectionProblem;
+  return { class: connectionClass, since: at, fix: connectFixMessage(connectionClass, { host: endpointHost(cloudSyncEndpoint()) }) };
+}
+
+function setCloudAuthState(state, { source = cloudAuthSource, key = cloudAuthKey, reason = cloudAuthReason, reconcileStartup = true, connectionClass = null } = {}) {
   if (!new Set(['unknown', 'authenticated', 'rejected', 'unavailable']).has(state)) return;
-  if (state !== cloudAuthState) connectFailures.transition(state, key);
+  if (state !== cloudAuthState) connectFailures.transition(state, key, connectionClass);
+  else if (connectionClass) connectFailures.note(connectionClass);
+  noteCloudConnectionProblem(state, connectionClass);
   const previousState = cloudAuthState;
   cloudAuthState = state;
   cloudAuthSource = source || 'none';
@@ -1121,7 +1169,7 @@ function cloudProjectAuthProbe() {
   projectAuthInFlight = cloudProjectAuthProbeOnce()
     .catch((error) => {
       if (error.message !== 'annotation_sync_busy') {
-        setCloudAuthState('unavailable', { reason: 'cloud_inaccessible' });
+        setCloudAuthState('unavailable', { reason: 'cloud_inaccessible', connectionClass: classifyConnectError(error) });
         console.error(`[cloud-sync] Project authentication deferred: ${error.message}`);
       }
       return false;
@@ -1143,10 +1191,16 @@ async function cloudProjectAuthProbeOnce() {
   const endpoint = new URL(cloudSyncEndpoint());
   endpoint.searchParams.set('projects_only', '1');
   const authorityGenerationAtFetch = cloudProjectAuthorityGeneration;
-  const response = await fetch(endpoint, {
-    headers: { 'X-License-Key': key, 'X-Pincushion-Client': `mcp/${PKG_VERSION}` },
-    signal: AbortSignal.timeout(15_000),
-  });
+  const attemptStarted = Date.now();
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      headers: { 'X-License-Key': key, 'X-Pincushion-Client': `mcp/${PKG_VERSION}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+  } finally {
+    lastCloudAttemptMs = Date.now() - attemptStarted;
+  }
   if (response.status === 401 || response.status === 403) {
     let reason = 'license_rejected';
     try {
@@ -1156,16 +1210,16 @@ async function cloudProjectAuthProbeOnce() {
     if (markCloudKeyRejected(key)) return cloudProjectAuthProbeOnce();
     cloudLicenseRejected = true;
     cloudLicenseRejectedInfo = { source, last4: keyLast4(key), reason };
-    setCloudAuthState('rejected', { source, key, reason });
+    setCloudAuthState('rejected', { source, key, reason, connectionClass: classifyHttpStatus(response.status) });
     return false;
   }
   if (!response.ok) {
-    setCloudAuthState('unavailable', { source, key, reason: 'cloud_inaccessible' });
+    setCloudAuthState('unavailable', { source, key, reason: 'cloud_inaccessible', connectionClass: classifyHttpStatus(response.status) });
     return false;
   }
-  const data = await response.json();
+  const data = await response.json().catch(() => null);
   if (!data || !Array.isArray(data.projects) || typeof data.licenseId !== 'string' || !data.licenseId) {
-    setCloudAuthState('unavailable', { source, key, reason: 'cloud_inaccessible' });
+    setCloudAuthState('unavailable', { source, key, reason: 'cloud_inaccessible', connectionClass: 'bad_response' });
     return false;
   }
   let hydration;
@@ -1283,6 +1337,9 @@ async function cloudSyncPullLocked({ forceBootstrap = false, assertOwned, restar
   }
   cloudKeyStatuses.set(licenseKey, 'active');
 
+  // Set only when the request itself failed, so a local file or lease error
+  // in the catch below is never reported as a network problem.
+  let pullConnectionClass = null;
   try {
     await assertOwned();
     let bootstrap = await readAnnotationBootstrap(ANNOTATIONS_DIR);
@@ -1304,14 +1361,23 @@ async function cloudSyncPullLocked({ forceBootstrap = false, assertOwned, restar
     if (bootstrap?.state?.cursor) params.set('cursor', bootstrap.state.cursor);
 
     const authorityGenerationAtFetch = cloudProjectAuthorityGeneration;
-    const resp = await fetch(`${cloudSyncEndpoint()}?${params}`, {
-      // The client tag identifies the runtime. Background sync is not a pin
-      // read; only explicit tool-result receipts record that milestone.
-      headers: { 'X-License-Key': licenseKey, 'X-Pincushion-Client': `mcp/${PKG_VERSION}` },
-      // Annotation bootstrap pages are larger than the projects-only auth
-      // probe; retain a finite bound without aborting healthy slow responses.
-      signal: AbortSignal.timeout(30_000)
-    });
+    const attemptStarted = Date.now();
+    let resp;
+    try {
+      resp = await fetch(`${cloudSyncEndpoint()}?${params}`, {
+        // The client tag identifies the runtime. Background sync is not a pin
+        // read; only explicit tool-result receipts record that milestone.
+        headers: { 'X-License-Key': licenseKey, 'X-Pincushion-Client': `mcp/${PKG_VERSION}` },
+        // Annotation bootstrap pages are larger than the projects-only auth
+        // probe; retain a finite bound without aborting healthy slow responses.
+        signal: AbortSignal.timeout(30_000)
+      });
+    } catch (fetchError) {
+      pullConnectionClass = classifyConnectError(fetchError);
+      throw fetchError;
+    } finally {
+      lastCloudAttemptMs = Date.now() - attemptStarted;
+    }
 
     if (!resp.ok) {
       // Retention or membership changes restart a paginated materialized
@@ -1342,11 +1408,11 @@ async function cloudSyncPullLocked({ forceBootstrap = false, assertOwned, restar
         if (markCloudKeyRejected(licenseKey)) return cloudSyncPullLocked({ assertOwned, restarts });
         cloudLicenseRejected = true;
         cloudLicenseRejectedInfo = { source: keySource, last4: keyLast4(licenseKey) };
-        setCloudAuthState('rejected', { source: keySource, key: licenseKey, reason: rejectionReason });
+        setCloudAuthState('rejected', { source: keySource, key: licenseKey, reason: rejectionReason, connectionClass: classifyHttpStatus(resp.status) });
         console.error(`[cloud-sync] License key (…${keyLast4(licenseKey)}, from ${keySourceLabel(keySource)}) was rejected — run \`npx -y pincushion-mcp@latest login\` to refresh it, or disable sync with --no-cloud-sync`);
       }
       if (resp.status !== 401 && resp.status !== 403) {
-        setCloudAuthState('unavailable', { source: keySource, key: licenseKey, reason: 'cloud_inaccessible' });
+        setCloudAuthState('unavailable', { source: keySource, key: licenseKey, reason: 'cloud_inaccessible', connectionClass: classifyHttpStatus(resp.status) });
       }
       return false;
     }
@@ -1357,14 +1423,14 @@ async function cloudSyncPullLocked({ forceBootstrap = false, assertOwned, restar
     try {
       data = await resp.json();
     } catch {
-      setCloudAuthState('unavailable', { source: keySource, key: licenseKey, reason: 'cloud_inaccessible' });
+      setCloudAuthState('unavailable', { source: keySource, key: licenseKey, reason: 'cloud_inaccessible', connectionClass: 'bad_response' });
       console.error('[cloud-sync] Sync response was not valid JSON; cached annotations and projects were left unchanged');
       return false;
     }
     if (!data || typeof data !== 'object' || Array.isArray(data) ||
         (data.annotations !== undefined && !Array.isArray(data.annotations)) ||
         (data.projects !== undefined && !Array.isArray(data.projects))) {
-      setCloudAuthState('unavailable', { source: keySource, key: licenseKey, reason: 'cloud_inaccessible' });
+      setCloudAuthState('unavailable', { source: keySource, key: licenseKey, reason: 'cloud_inaccessible', connectionClass: 'bad_response' });
       console.error('[cloud-sync] Sync response was malformed; cached annotations and projects were left unchanged');
       return false;
     }
@@ -1529,7 +1595,7 @@ async function cloudSyncPullLocked({ forceBootstrap = false, assertOwned, restar
     return true;
 
   } catch (err) {
-    setCloudAuthState('unavailable', { source: keySource, key: licenseKey });
+    setCloudAuthState('unavailable', { source: keySource, key: licenseKey, connectionClass: pullConnectionClass });
     console.error(`[cloud-sync] Pull failed: ${err.message}`);
     return false;
   }
@@ -2288,6 +2354,16 @@ function queueBootEventBeforeExit() {
   bootEventQueued = Promise.resolve();
   return bootEventQueued;
 }
+// The host's raw clientInfo.name (connect_failed sanitizes it itself), or
+// null before the handshake.
+function rawMcpClientName() {
+  try {
+    const name = server.getClientVersion()?.name;
+    return typeof name === 'string' && name ? name : null;
+  } catch {
+    return null;
+  }
+}
 function bootMcpClientName() {
   try {
     return normalizeClientName(server.getClientVersion()?.name);
@@ -2688,7 +2764,7 @@ async function awaitAnnotationBootstrap(timeoutMs = ANNOTATION_BOOTSTRAP_WAIT_MS
   return true;
 }
 
-async function fetchRemoteAnnotations({ bootstrapDeadline = Date.now() + ANNOTATION_BOOTSTRAP_WAIT_MS, bootstrapRetried = false } = {}) {
+async function fetchRemoteAnnotations({ bootstrapDeadline = Date.now() + ANNOTATION_BOOTSTRAP_WAIT_MS } = {}) {
   if (!await awaitAnnotationBootstrap(Math.max(0, bootstrapDeadline - Date.now()))) throw authoritativeReadError({ reason: 'bootstrap_pending', detail: 'Annotation recovery has not completed.' });
   if (!SYNC_SERVER_URL) return {};
 
@@ -2714,7 +2790,7 @@ async function fetchRemoteAnnotations({ bootstrapDeadline = Date.now() + ANNOTAT
       }
       // Self-heal: fall a rejected explicit key through to the next source.
       if ((res.status === 401 || res.status === 403) && markCloudKeyRejected(licenseKey)) {
-        return fetchRemoteAnnotations({ bootstrapDeadline, bootstrapRetried });
+        return fetchRemoteAnnotations({ bootstrapDeadline });
       }
       lastCloudSyncError = { status: res.status, detail, at: new Date().toISOString() };
       throw authoritativeReadError({ status: res.status, reason: `http_${res.status}`, detail });
@@ -2812,8 +2888,10 @@ async function fetchRemoteAnnotations({ bootstrapDeadline = Date.now() + ANNOTAT
     if (await annotationBootstrapActive(ANNOTATIONS_DIR)) {
       // A bootstrap began while this read was in flight (the background
       // poll's first pull, typically). Wait for it within the same bound and
-      // read again once, instead of failing a read that arrived first.
-      if (!bootstrapRetried) return fetchRemoteAnnotations({ bootstrapDeadline, bootstrapRetried: true });
+      // read again, instead of failing a read that arrived first. A single
+      // retry lost to a second bootstrap beginning in the few ms between the
+      // wait and the re-read (a loaded host), so retry until the deadline.
+      if (Date.now() < bootstrapDeadline) return fetchRemoteAnnotations({ bootstrapDeadline });
       throw authoritativeReadError({ reason: 'bootstrap_pending', detail: 'Annotation recovery has not completed.' });
     }
     return byPage;
@@ -2888,14 +2966,17 @@ function withCloudError(result) {
     (typeof result.totalActionable === 'number' && result.totalActionable === 0);
   if (!empty) return result;
   const { status } = lastCloudSyncError;
+  // A network failure the auth probe or sync already classified gets its
+  // plain fix (and, for network classes, the hosted-server alternative).
+  const connectionProblem = status === 0 ? describeCloudConnectionProblem() : null;
   const hint = status === 402
     ? 'Supabase project is over its quota (HTTP 402). Cloud-stored pins are unreachable. Check supabase.com billing or wait for the quota window to reset.'
     : status === 0
-      ? 'Could not reach the Pincushion sync endpoint (network error). Cloud-stored pins are unreachable.'
+      ? `Could not reach the Pincushion sync endpoint (network error). Cloud-stored pins are unreachable.${connectionProblem ? ` ${connectionProblem.fix}` : ''}`
       : `Pincushion cloud sync failed with HTTP ${status}. Cloud-stored pins are unreachable.`;
   return {
     ...result,
-    cloudSyncError: { status, error: status === 0 ? 'network_error' : `http_${status}`, hint },
+    cloudSyncError: { status, error: status === 0 ? 'network_error' : `http_${status}`, hint, ...(connectionProblem ? { connectionClass: connectionProblem.class } : {}) },
     message: hint,
   };
 }
@@ -3450,7 +3531,15 @@ async function toolGetProjectIdentityDiagnostic({ projectId, urls } = {}) {
     ambiguity,
     }),
     folderSelection: describeFolderSelection(),
+    ...connectionProblemField(),
   };
+}
+
+// `connectionProblem: { class, since, fix }` while the account cannot be
+// reached or the key was rejected; absent otherwise.
+function connectionProblemField() {
+  const problem = describeCloudConnectionProblem();
+  return problem ? { connectionProblem: problem } : {};
 }
 
 // The folder selection as get_project_identity_diagnostic reports it,
@@ -3912,6 +4001,7 @@ function configureProjectConnectionRequired(credentialCandidates) {
       preservesCachedProjectIdentity: true,
       blocksProjectMutationUntilVerified: true,
     },
+    ...connectionProblemField(),
     message: `Project registration is paused while cloud authentication is ${cloudAuthState}. Re-authenticate, then retry configure_project; no local registry or cloud project was changed.`,
   };
 }
@@ -4011,7 +4101,10 @@ async function toolGetActionablePins({ projectId, mode } = {}) {
 
 // ─── Claim Actionable Pin ─────────────────────────────────────────────────────
 
-async function toolClaimPin({ annotationId, implementer } = {}) {
+async function toolClaimPin(args = {}) {
+  const annotationId = core.resolvePinIdArg(args);
+  const { implementer } = args || {};
+  if (!annotationId) return core.missingPinIdError(args);
   const result = await withAuthoritativeExistingPinOperation(
     () => core.toolClaimPin(coreConfig, { annotationId, implementer }, SYNC_SERVER_URL ? fetchRemoteAnnotations : null),
   );
@@ -4029,7 +4122,10 @@ async function toolClaimPin({ annotationId, implementer } = {}) {
 
 // ─── Approve Pin ─────────────────────────────────────────────────────────────
 
-async function toolApprovePin({ annotationId, approvedBy } = {}) {
+async function toolApprovePin(args = {}) {
+  const annotationId = core.resolvePinIdArg(args);
+  const { approvedBy } = args || {};
+  if (!annotationId) return core.missingPinIdError(args);
   const result = await withAuthoritativeExistingPinOperation(
     () => core.toolApprovePin(coreConfig, { annotationId, approvedBy }, SYNC_SERVER_URL ? fetchRemoteAnnotations : null),
   );
@@ -7328,6 +7424,11 @@ if (REST_MODE) {
 } else {
   // ─── Start MCP Server ────────────────────────────────────────────────────────
 
+  // PostHog MCP Analytics: allowlisted tool name/timing/error class only, with
+  // env and account opt-outs (lib/mcp-analytics.js). Not awaited: it must never
+  // delay the handshake or the stdin-EOF exit handlers registered below, and
+  // instrument() may wrap the server after it is connected.
+  void setupMcpAnalytics(server, { getLicenseKey: resolveCloudSyncKey, functionsBase: SUPABASE_BASE, serverBuild: PKG_VERSION });
   const transport = new StdioServerTransport();
   await server.connect(transport);
   mcpConnected = true;
@@ -7603,7 +7704,7 @@ function gracefulExit(why) {
   // A pending `mcp boot` stops waiting for the handshake (or, before discovery
   // reached it, is sent now) and is queued before the PostHog flush.
   Promise.allSettled([
-    queueBootEventBeforeExit().then(() => shutdownPostHog()),
+    queueBootEventBeforeExit().then(() => flushMcpAnalytics()).then(() => shutdownPostHog()),
     backgroundRefreshLease.release(),
     localTransportSecurity?.dispose(),
   ])

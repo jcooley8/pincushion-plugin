@@ -127,6 +127,7 @@ const SURFACES = [
   { root: '.claude/skills', collect: (r) => list(r).filter((d) => d !== 'integration-javascript_node').map((d) => `${r}/${d}/SKILL.md`) },
   { root: 'pincushion-grok/skills', collect: (r) => list(r).map((d) => `${r}/${d}/SKILL.md`) },
   { root: 'pincushion-agent-plugin/skills', collect: (r) => list(r).map((d) => `${r}/${d}/SKILL.md`) },
+  { root: 'pincushion-agent-plugin/rules', collect: (r) => list(r).filter((f) => f.endsWith('.mdc')).map((f) => `${r}/${f}`) },
   { root: 'pincushion-grok/agents', collect: (r) => list(r).filter((f) => f.endsWith('.md')).map((f) => `${r}/${f}`) },
 ];
 // Surfaces outside a scanned root (the marketplace extension).

@@ -20,6 +20,9 @@ export const INTERNAL_EMAIL_DOMAINS = Object.freeze([
   "mail.grokbot.com",
   "maxxspace.com",
   "clarodsol.resend.app",
+  // Disposable inboxes the QA lanes sign up with (walk-, a11y-, ceh-, pces-…).
+  // Seven such accounts counted as real signups in Nov 2026 before this entry.
+  "euploading.com",
   "test.local",
   "example.test",
   // The system license that owns 137 projects: its owner address is
