@@ -17,12 +17,12 @@
     "url": "https://github.com/jcooley8/pincushion-plugin",
     "source": "github"
   },
-  "version": "1.15.0",
+  "version": "1.16.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "pincushion-mcp",
-      "version": "1.15.0",
+      "version": "1.16.0",
       "transport": {
         "type": "stdio"
       },
@@ -34,6 +34,12 @@
           "description": "Which listing this install came from (analytics only)."
         }
       ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://www.pincushion.io/api/mcp"
     }
   ]
 }

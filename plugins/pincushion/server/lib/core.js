@@ -1973,8 +1973,29 @@ export async function toolResolveAnnotation(config, { annotationId, comment, res
   return { success: false, error: `Annotation "${annotationId}" not found` };
 }
 
-export async function toolApprovePin(config, { annotationId, approvedBy }, fetchRemote = null) {
-  if (!annotationId) return { error: 'annotationId is required' };
+// Agents often send `pinId` (the tool prose says "pin"). Accept the common
+// aliases and, when nothing usable arrives, name the expected parameter and
+// the keys actually received instead of a bare "annotationId is required".
+const PIN_ID_ALIASES = ['annotationId', 'pinId', 'pin_id', 'annotation_id', 'id'];
+export function resolvePinIdArg(args) {
+  for (const key of PIN_ID_ALIASES) {
+    const v = args && args[key];
+    if (typeof v === 'string' && v.trim()) return v.trim();
+  }
+  return '';
+}
+export function missingPinIdError(args) {
+  const received = Object.keys(args || {}).filter((k) => args[k] !== undefined);
+  return {
+    error: 'annotationId is required',
+    message: `Pass the pin's id as "annotationId" (aliases accepted: pinId, pin_id). Received parameters: ${received.length ? received.join(', ') : 'none'}.`,
+  };
+}
+
+export async function toolApprovePin(config, args, fetchRemote = null) {
+  const { approvedBy } = args || {};
+  const annotationId = resolvePinIdArg(args);
+  if (!annotationId) return missingPinIdError(args);
 
   const allData = await readAllAnnotations(config, fetchRemote);
 
@@ -4759,8 +4780,10 @@ export async function toolGetActionablePins(config, { projectId, mode, mentioned
   };
 }
 
-export async function toolClaimPin(config, { annotationId, implementer } = {}, fetchRemote = null) {
-  if (!annotationId) return { error: 'annotationId is required' };
+export async function toolClaimPin(config, args = {}, fetchRemote = null) {
+  const { implementer } = args || {};
+  const annotationId = resolvePinIdArg(args);
+  if (!annotationId) return missingPinIdError(args);
 
   const allData = await readAllAnnotations(config, fetchRemote);
 

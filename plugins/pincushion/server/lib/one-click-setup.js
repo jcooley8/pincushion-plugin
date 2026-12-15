@@ -351,6 +351,10 @@ const NO_PROJECT_START = `This folder has no Pincushion project yet, so no crit 
 
 const OPEN_FINDINGS = 'They are open findings: show them to the user and call approve_pin on the ones the user wants fixed before implementing them.';
 
+// approve_pin / claim_pin refuse a pin whose page is outside the project's
+// registered URLs (page_url_not_registered), so say so before the agent tries.
+const APPROVE_NEEDS_REGISTERED_HOST = (host) => `approve_pin and claim_pin will fail with page_url_not_registered for these findings until ${host} is registered on the project: ask the project owner to run configure_project with that URL (or only read the findings).`;
+
 function attachedMessage(attached, url) {
   const name = attached.projectName ? `"${attached.projectName}" (${attached.projectId})` : attached.projectId;
   const count = attached.pinCount === null ? 'The' : `${attached.pinCount}`;
@@ -772,7 +776,7 @@ export function createFirstCritSession({
     try { await jobStore.putJob(job); } catch (error) { saveFailure = persistenceReason(error); }
     remember(job, saveFailure === null);
     const then = `When it is delivered, get_first_crit_status adds its findings to project ${targetLabel(target)}${target.source === 'configured' ? ', the project configured for this folder' : ''}, and only to that project.`;
-    const outside = rule.localOnly ? ` This page is not one of the project's URLs (they are localhost only), so its findings are about ${host}, not your local app.` : '';
+    const outside = rule.localOnly ? ` This page is not one of the project's URLs (they are localhost only), so its findings are about ${host}, not your local app. ${APPROVE_NEEDS_REGISTERED_HOST(host)}` : '';
     return {
       ...queued,
       projectId: target.projectId,
@@ -858,6 +862,7 @@ export function createFirstCritSession({
         message: `This crit is of ${job.host}, which is not one of the hosts of project ${targetLabel(bound)} (${allowed.join(', ')}), so its findings were not added. Call start_first_crit with a page on one of those hosts.`,
       };
     }
+    job.outsideProjectUrls = Boolean(rule.localOnly);
     return copyIntoProject({ functionsBase, fetchImpl, licenseKey: credential, shareToken, projectId: job.projectId });
   }
 
@@ -962,7 +967,8 @@ export function createFirstCritSession({
       projectId: job.attached.projectId,
       mode: job.attached.mode,
       recordSaved: !unsaved,
-      message: `${attachedMessage(job.attached, job.url)}${unsaved ? ` This machine could not record that (${job.attachedSaved}): after a restart this token will be unknown here, but the findings stay in project ${job.attached.projectId}, and list_setup_pins with projectId ${job.attached.projectId} reads them.` : ''}`,
+      ...(job.outsideProjectUrls ? { outsideProjectUrls: true } : {}),
+      message: `${attachedMessage(job.attached, job.url)}${job.outsideProjectUrls ? ` ${APPROVE_NEEDS_REGISTERED_HOST(job.host)}` : ''}${unsaved ? ` This machine could not record that (${job.attachedSaved}): after a restart this token will be unknown here, but the findings stay in project ${job.attached.projectId}, and list_setup_pins with projectId ${job.attached.projectId} reads them.` : ''}`,
     };
   }
 

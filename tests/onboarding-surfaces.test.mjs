@@ -60,7 +60,7 @@ test('README quick start names each client and llms-install.md is the Cline cont
   assert.match(install, /cline_mcp_settings\.json/);
   assert.match(install, /"command": "npx"/);
   assert.match(install, /\["-y", "pincushion-mcp@latest"\]/);
-  assert.match(install, /npx -y pincushion-mcp setup/);
+  assert.match(install, /npx -y pincushion-mcp@latest setup/);
   assert.match(install, /get_feedback_summary/);
   assert.match(install, /What works before sign-in/i);
   assert.equal(install.includes('PINCUSHION_LICENSE_KEY'), true);

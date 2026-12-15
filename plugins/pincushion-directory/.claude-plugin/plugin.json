@@ -1,0 +1,13 @@
+{
+  "name": "pincushion-directory",
+  "version": "1.16.0",
+  "description": "Read, implement and resolve the feedback pins your team leaves on your live app. Connects to the hosted Pincushion MCP server. Its tools can send pin replies (which may be emailed to subscribers), create, approve and update pins, change project URLs, queue crits, publish screenshots and report links, notify team channels and create commenter invite links. No payment tools. See \"What the tools can do\" in the README.",
+  "author": {
+    "name": "Pincushion",
+    "url": "https://www.pincushion.io"
+  },
+  "homepage": "https://www.pincushion.io/for/claude-code",
+  "repository": "https://github.com/jcooley8/pincushion-plugin",
+  "license": "MIT",
+  "keywords": ["pincushion", "visual-feedback", "mcp", "design-feedback", "qa", "code-review"]
+}
