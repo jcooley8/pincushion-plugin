@@ -15,7 +15,9 @@
 //     `installId` property. That alias makes the lic_ person identified, so the server
 //     joins it with `$merge_dangerously` (PostHog refuses `$create_alias` into an
 //     identified person); never switch that server call back to `$create_alias`.
-//   - Opt out entirely with PINCUSHION_NO_TELEMETRY=1 or the standard DO_NOT_TRACK=1.
+//   - Opt out entirely with PINCUSHION_TELEMETRY=0, PINCUSHION_NO_TELEMETRY=1 or the
+//     standard DO_NOT_TRACK=1. MCP tool analytics (lib/mcp-analytics.js) also honor
+//     the account's analytics setting when signed in.
 //     Test runs are opted out automatically (see testHarnessDetected) so test
 //     suites and local harnesses never send events to the production project.
 //   - The project API key below is a PUBLIC, write-only PostHog key — safe to ship in a
@@ -25,12 +27,20 @@ import { createHash, randomUUID } from 'crypto';
 import { chmodSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
 import { dirname, join } from 'path';
+import { elapsedBucket, isConnectionClass } from './connect-error-class.js';
 
 const _key = process.env.POSTHOG_API_KEY || 'phc_pswPopgwAmPXx2h6TXVPvojRS2n7o8nkaZ3m7Y37GKTW';
 const _host = process.env.POSTHOG_HOST || 'https://us.i.posthog.com';
 
+// PINCUSHION_TELEMETRY=0 (or false/off) is the documented opt-out; the older
+// PINCUSHION_NO_TELEMETRY=1 keeps working.
+function telemetryEnvOff(value) {
+  return ['0', 'false', 'off', 'no'].includes(String(value ?? '').trim().toLowerCase());
+}
+
 export function telemetryDisabled() {
   return (
+    telemetryEnvOff(process.env.PINCUSHION_TELEMETRY) ||
     process.env.PINCUSHION_NO_TELEMETRY === '1' ||
     process.env.DO_NOT_TRACK === '1' ||
     !_key ||
@@ -155,6 +165,14 @@ function client() {
     });
   }
   return _client;
+}
+
+// The shared client, awaiting the lazy import. lib/mcp-analytics.js hands it to
+// @posthog/mcp so MCP events share this client's queue, flush and shutdown.
+export async function getPostHogClient() {
+  if (telemetryDisabled()) return null;
+  await ensurePostHogLoading();
+  return client();
 }
 
 // Hash the license key so the raw auth secret never leaves the machine, while still giving a
@@ -388,10 +406,35 @@ export const CONNECT_FAILED_REASONS = Object.freeze([
 ]);
 const CONNECT_FAILED_STAGES = new Set(['login', 'setup', 'claim', 'mcp']);
 
-export function captureConnectFailed({ reason, stage, detail = null, licenseKey = null } = {}) {
+// Non-identifying context so a failure can be told apart by environment:
+// the package version, the MCP host's normalized clientInfo.name, the OS
+// family, the Node major and a coarse timing bucket. `connectionClass` is the
+// closed lib/connect-error-class.js code (dns, timeout, tls, proxy, http_401…).
+const CONNECT_FAILED_OS = new Set(['darwin', 'linux', 'win32', 'freebsd', 'openbsd', 'aix', 'sunos', 'android']);
+export function connectFailedContext({ version = null, client = null, connectionClass = null, elapsedMs = null } = {}) {
+  const context = {
+    os: CONNECT_FAILED_OS.has(process.platform) ? process.platform : 'other',
+    node_major: Number.parseInt(String(process.versions?.node || '').split('.')[0], 10) || null,
+  };
+  if (typeof version === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,20})?$/.test(version)) context.mcp_version = version;
+  // A host name that looks like a URL, path or address is not a client name.
+  if (client !== null && client !== undefined) context.client = /[/\\:@?=&#]/.test(String(client)) ? 'other' : normalizeClientName(client);
+  if (isConnectionClass(connectionClass)) context.connection_class = connectionClass;
+  const bucket = elapsedBucket(elapsedMs);
+  if (bucket) context.elapsed_bucket = bucket;
+  return context;
+}
+
+export function captureConnectFailed({
+  reason, stage, detail = null, licenseKey = null,
+  version = null, client = null, connectionClass = null, elapsedMs = null,
+} = {}) {
   try {
     if (!CONNECT_FAILED_REASONS.includes(reason) || !CONNECT_FAILED_STAGES.has(stage)) return false;
-    const properties = { reason, stage, install_id: getInstallId(), ...detectCi() };
+    const properties = {
+      reason, stage, install_id: getInstallId(), ...detectCi(),
+      ...connectFailedContext({ version, client, connectionClass, elapsedMs }),
+    };
     // `detail` is an internal machine code (e.g. runtime_dependencies_timeout).
     if (typeof detail === 'string' && /^[a-z0-9_]{1,60}$/.test(detail)) properties.detail = detail;
     _enqueue({ kind: 'capture', distinctId: licenseKey || 'anonymous', event: 'connect_failed', properties });

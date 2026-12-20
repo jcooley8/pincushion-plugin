@@ -5,7 +5,7 @@ Teammates and clients pin feedback on your live app in
 coding agent: page URL, CSS selector, screenshot, DOM snippet, viewport and the
 comment thread. This repository is the plugin marketplace for Claude Code, Codex
 and Cursor and the MCP registry metadata for `pincushion-mcp`
-(npm `1.15.0`).
+(npm `1.16.0`).
 
 **Requires Node.js 22.22 or newer, or Node.js 24.** On older Node the server
 exits at start and the Pincushion tools just don't appear. Check with
@@ -59,8 +59,8 @@ mkdir -p ~/.cursor/plugins/local && ln -s ~/.pincushion-plugin/plugins/pincushio
 Then ask the agent: "Set up Pincushion for this repository."
 
 To add only the MCP server, without the skills:
-[Add Pincushion to Cursor](https://cursor.com/en/install-mcp?name=pincushion&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInBpbmN1c2hpb24tbWNwIl19).
-That deeplink installs `npx -y pincushion-mcp` over stdio and sets no license
+[Add Pincushion to Cursor](https://cursor.com/en/install-mcp?name=pincushion&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInBpbmN1c2hpb24tbWNwQGxhdGVzdCJdfQ==).
+That deeplink installs `npx -y pincushion-mcp@latest` over stdio and sets no license
 key. Restart Cursor in your app's repository, then follow
 [First steps](#first-steps).
 
@@ -111,7 +111,7 @@ With a plugin installed, run the `setup` skill (above): it signs you in with a b
 Without a plugin, run this in your app's repository:
 
 ```
-npx -y pincushion-mcp setup
+npx -y pincushion-mcp@latest setup
 ```
 
 Setup opens a browser, signs you in, and links the repository to a Pincushion project. Restart the client, then ask: "show my open Pincushion pins."

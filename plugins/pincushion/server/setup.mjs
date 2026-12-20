@@ -21,6 +21,7 @@ import { prepareSetupRuntime, readSetupRuntimeBinding, setupNodeRuntimeSupported
 import { checkNodeRuntime } from './lib/node-runtime.js';
 import { rememberInstallRef } from './lib/install-ref.js';
 import { checkLatestVersion, outdatedNotice } from './lib/update-check.js';
+import { classifyConnectError, classifyHttpStatus, connectFixMessage, endpointHost, isConnectionClass, probeCloudConnection } from './lib/connect-error-class.js';
 
 function packageVersion() {
   try { return JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version || null; }
@@ -130,9 +131,12 @@ function safeProjectListFailure(status) {
   return `error ${Number.isInteger(status) && status > 0 ? status : 'network'} — cloud project identity could not be verified`;
 }
 
-function projectIdentityFailure({ name, urls, cloudSync, status = 'identity_unavailable', identityStatus = 'unavailable', candidates = [] }) {
+function projectIdentityFailure({ name, urls, cloudSync, status = 'identity_unavailable', identityStatus = 'unavailable', candidates = [], connectionClass = null }) {
   return {
     success: false,
+    // Why the projects-only request failed (dns, timeout, tls, proxy, http_401…;
+    // lib/connect-error-class.js), so setup can print the plain fix.
+    ...(isConnectionClass(connectionClass) ? { connectionClass } : {}),
     projectId: null,
     projectName: name,
     urls: Array.isArray(urls) ? urls : [],
@@ -246,12 +250,14 @@ export async function hydrateSignedInSetupProjectIdentity({
     response = await fetchImpl(projectsOnlyUrl(supabaseBase), {
       method: 'GET',
       headers: { 'x-license-key': activeLicenseKey },
+      // Bounded: a dropped connection used to leave setup waiting forever.
+      signal: AbortSignal.timeout(15_000),
     });
-  } catch {
-    return projectIdentityFailure({ cloudSync: safeProjectListFailure(0) });
+  } catch (error) {
+    return projectIdentityFailure({ cloudSync: safeProjectListFailure(0), connectionClass: classifyConnectError(error) });
   }
   if (!response?.ok) {
-    return projectIdentityFailure({ cloudSync: safeProjectListFailure(response?.status) });
+    return projectIdentityFailure({ cloudSync: safeProjectListFailure(response?.status), connectionClass: classifyHttpStatus(response?.status) });
   }
 
   const data = await response.json().catch(() => null);
@@ -327,6 +333,41 @@ export async function hydrateSignedInSetupProjectIdentity({
 }
 
 const ask = (rl, q) => new Promise((res) => rl.question(q, (a) => res((a || '').trim())));
+
+// The connection check (`pincushion-mcp doctor`, and the wizard's last step):
+// one bounded request to the projects-only endpoint with the saved key, then
+// one line — a pass, or the plain fix for what failed (DNS, timeout, TLS or
+// proxy, a rejected key…) with the hosted-server alternative. It never fails
+// setup and sends nothing to analytics. Skipped in tests, CI and with
+// PINCUSHION_NO_DOCTOR=1.
+export function connectionDoctorDisabled(env = process.env) {
+  return env.PINCUSHION_NO_DOCTOR === '1' ||
+    Boolean(env.NODE_TEST_CONTEXT) ||
+    Boolean(env.JEST_WORKER_ID) ||
+    (Boolean(env.CI) && env.CI !== 'false' && env.CI !== '0');
+}
+
+export async function runConnectionDoctor({
+  output = process.stdout,
+  licenseKey = resolveKey(),
+  supabaseBase = DEFAULT_SUPABASE_BASE,
+  fetchImpl = fetch,
+  version = packageVersion(),
+  env = process.env,
+  force = false,
+  timeoutMs = 5000,
+  indent = '',
+} = {}) {
+  if (!force && connectionDoctorDisabled(env)) return null;
+  const endpoint = new URL('sync-annotations', `${String(supabaseBase || DEFAULT_SUPABASE_BASE).replace(/\/+$/, '')}/`).toString();
+  const result = await probeCloudConnection({ endpoint, licenseKey, version: version || '0.0.0', fetchImpl, timeoutMs, env });
+  if (result.ok) {
+    output.write(`${indent}✓ This machine can reach Pincushion's server (${endpointHost(endpoint)})${result.keyChecked ? ' and your key works' : ''}.\n`);
+  } else {
+    output.write(`${indent}⚠ ${result.fix}\n`);
+  }
+  return result;
+}
 
 // The interactive wizard calls core directly, so it bypasses the MCP tool's
 // existing `project configured` event. Record only a bounded registration
@@ -678,8 +719,14 @@ export async function runSetup(argv = [], opts = {}) {
   const capture = opts.captureEvent || captureEvent;
   // Each place the wizard stops short of a connected agent says why
   // (closed-enum reason; see CONNECT_FAILED_REASONS in lib/posthog.js).
-  const connectFailed = (reason, detail) => {
-    try { (opts.captureConnectFailed || captureConnectFailed)({ reason, stage: 'setup', detail, licenseKey: resolveLicenseKey() || null }); }
+  const connectFailed = (reason, detail, connectionClass = null) => {
+    try {
+      (opts.captureConnectFailed || captureConnectFailed)({
+        reason, stage: 'setup', detail, licenseKey: resolveLicenseKey() || null,
+        version: opts.version || packageVersion(),
+        ...(connectionClass ? { connectionClass } : {}),
+      });
+    }
     catch { /* telemetry never changes setup's outcome */ }
   };
   const askOverride = typeof opts.ask === 'function' ? opts.ask : null;
@@ -846,8 +893,9 @@ export async function runSetup(argv = [], opts = {}) {
           // in-memory candidate. Do not display or retain it as a registered
           // project: the acknowledgement-first helper guarantees it was not
           // persisted locally.
-          connectFailed('project_registration_failed', typeof res?.status === 'string' ? res.status : null);
+          connectFailed('project_registration_failed', typeof res?.status === 'string' ? res.status : null, res?.connectionClass || null);
           w('     • cloud registration was not acknowledged; no project identity was saved locally. Check your connection/sign-in and retry setup.\n');
+          if (isConnectionClass(res?.connectionClass)) w(`     ${connectFixMessage(res.connectionClass, { host: endpointHost(DEFAULT_SUPABASE_BASE) })}\n`);
         } else {
           project = {
             name,
@@ -931,6 +979,10 @@ export async function runSetup(argv = [], opts = {}) {
     }
     const choiceLabel = getEditorChoice(selectedEditor)?.label || 'your editor';
     w(`\n  ✓ ${project.name} is connected to ${choiceLabel}.\n`);
+    // Real terminal runs only (tests inject `output`); bounded, never fails setup.
+    if (opts.runConnectionDoctor || !opts.output) {
+      await Promise.resolve((opts.runConnectionDoctor || runConnectionDoctor)({ output, licenseKey: resolveLicenseKey() || null, indent: '  ' })).catch(() => null);
+    }
     w(`  Open ${choiceLabel} in this folder (restart it if it is already open) and ask: "Show my Pincushion pins".\n`);
     w(`  Reviewers leave pins from the Pincushion app: https://www.pincushion.io/app/project/${encodeURIComponent(project.projectId)}\n`);
     w(['owner', 'editor'].includes(projectRole)

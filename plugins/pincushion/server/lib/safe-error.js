@@ -185,6 +185,7 @@ const DEFAULT_MESSAGES = Object.freeze({
   claim_token_invalid_or_expired: 'The Slack claim token is invalid or expired.',
   editor_seat_limit: 'The project has reached its editor seat limit.',
   seat_limit_reached: 'The project has reached its editor seat limit.',
+  page_url_not_registered: 'This page URL is not under any URL registered for this project, so the request could not be completed. Ask the project owner to register that URL via configure_project, then retry. Nothing was changed.',
   project_read_only: 'This project is not active, so it cannot invite people, collect pins, run crits, or connect an agent. Upgrade at https://www.pincushion.io/pricing?ref=mcp-read-only, or switch which project is active at https://www.pincushion.io/app. Nothing was deleted.',
 });
 const SAFE_MESSAGES = new Set([

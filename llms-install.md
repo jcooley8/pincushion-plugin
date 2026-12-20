@@ -38,7 +38,7 @@ Restart Cline, or start a new task, so it loads the server.
 The server starts with no key and does not show a rejected-key banner. These tools work immediately:
 
 - `get_actionable_pins`, `get_annotations`, and `get_feedback_summary` read pins in the workspace `.feedback/` directory. When that directory has no pins, the response includes one sample pin and a local-only notice. The sample is not written to the project or to Pincushion.
-- `get_project_context`, `get_setup_instructions`, and `start_quickstart_demo` are local reads. `start_quickstart_demo` copies a throwaway demo page under `.feedback/.quickstart/` and does not create a cloud pin.
+- `get_project_context` and `get_setup_instructions` are local reads. `start_quickstart_demo` is a local write: it deletes and recreates `.feedback/.quickstart/` with a throwaway demo page and does not create a cloud pin.
 
 `claim_pin` and `fix_and_resolve` change a pin and need a signed-in account. Cloud pins, share reports, invites, and `/critique` need sign-in too.
 
@@ -49,7 +49,7 @@ Confirm the process is up by calling a read-only tool, `get_feedback_summary` or
 Ask the user to run this in their app repository, in their own terminal:
 
 ```
-npx -y pincushion-mcp setup
+npx -y pincushion-mcp@latest setup
 ```
 
 Setup opens the user's browser, signs them in, and links the repository to a Pincushion project. It stores the key at `~/.pincushion/license-key`. Do not read that file, and do not copy the key into `cline_mcp_settings.json` or the chat.

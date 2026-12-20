@@ -84,7 +84,7 @@ If the setup tools are unavailable or fail, ask the user to run this in a
 terminal in the repository, then restart the agent session:
 
 ```
-npx -y pincushion-mcp setup
+npx -y pincushion-mcp@latest setup
 ```
 
 ## Completion report

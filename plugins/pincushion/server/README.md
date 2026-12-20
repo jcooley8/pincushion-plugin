@@ -328,7 +328,7 @@ npx pincushion-mcp [flags]
 | `--license-key KEY` | Pro license key (optional) | None |
 | `--rest` | Enable REST API mode | Disabled (uses MCP/stdio) |
 | `--port PORT` | Port for REST API server | 3456 |
-| `--ref SLUG` | Which listing or install link this install came from (also `PINCUSHION_REF`). The first one seen is kept in `~/.pincushion/install-ref` and recorded once on your account with your editor's MCP client name. Analytics only; off with `PINCUSHION_NO_TELEMETRY=1` or `DO_NOT_TRACK=1` | None |
+| `--ref SLUG` | Which listing or install link this install came from (also `PINCUSHION_REF`). The first one seen is kept in `~/.pincushion/install-ref` and recorded once on your account with your editor's MCP client name. Analytics only; off with `PINCUSHION_TELEMETRY=0`, `PINCUSHION_NO_TELEMETRY=1` or `DO_NOT_TRACK=1` | None |
 
 ### Examples
 
@@ -852,6 +852,22 @@ npx -y pincushion-mcp@latest --project-dir . --license-key YOUR_PRO_KEY
 ```
 
 ---
+
+## Usage analytics
+
+Pincushion sends anonymous MCP usage analytics to PostHog (US cloud), **on by default**, so we can see which tools agents use, which fail or run slow, and which tools they look for that don't exist. The hosted connection at `https://www.pincushion.io/api/mcp` sends the same events.
+
+**Sent, per tool call:** the tool name, its duration, whether it failed and a short error class (never the error text), the MCP client's name and version (e.g. `claude-code 2.1.0`), and the names of the arguments the tool's schema defines. Identity is the random install id in `~/.pincushion/install-id`, or a SHA-256 hash of your license key once you're signed in.
+
+**Never sent:** tool arguments, tool results, page URLs, pin text, emails, tokens or license keys. Every event is rebuilt from that allowlist before it leaves the machine (`lib/mcp-analytics.js`).
+
+**Turn it off** (any one works):
+
+- Uncheck **Share anonymous MCP usage analytics** in the account menu at [pincushion.io/app](https://www.pincushion.io/app). The hosted connection always honors it; this package honors it when signed in.
+- `PINCUSHION_TELEMETRY=0` (the older `PINCUSHION_NO_TELEMETRY=1` also works) in the MCP server's `env`.
+- `DO_NOT_TRACK=1`.
+
+The first run prints one line about this to stderr (never stdout), then stores `~/.pincushion/analytics-notice-shown` so it isn't repeated. Details: [Privacy Policy](https://www.pincushion.io/privacy#mcp-analytics).
 
 ## Troubleshooting
 
