@@ -54,6 +54,13 @@ export function rememberInstallRef(ref, { file = installRefPath(), env = process
   }
 }
 
+// The tag a sign-in link should carry: the stored first tag, else this
+// launch's PINCUSHION_REF. Read-only, so a sign-in never writes the file.
+export function currentInstallRef({ env = process.env, file = installRefPath(env) } = {}) {
+  if (entrySourceOptedOut(env)) return null;
+  return readStoredInstallRef({ file }) || normalizeInstallRef(env.PINCUSHION_REF);
+}
+
 // `--ref SLUG` / `--ref=SLUG` on the server's own argv.
 export function refFromArgv(argv = []) {
   const args = Array.isArray(argv) ? argv : [];

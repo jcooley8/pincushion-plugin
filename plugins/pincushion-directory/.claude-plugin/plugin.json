@@ -1,7 +1,7 @@
 {
   "name": "pincushion-directory",
-  "version": "1.16.0",
-  "description": "Read, implement and resolve the feedback pins your team leaves on your live app. Connects to the hosted Pincushion MCP server. Its tools can send pin replies (which may be emailed to subscribers), create, approve and update pins, change project URLs, queue crits, publish screenshots and report links, notify team channels and create commenter invite links. No payment tools. See \"What the tools can do\" in the README.",
+  "version": "1.17.1",
+  "description": "Start a first crit, then read, implement and record fixes for the feedback pins your team leaves on your live app. Connects to the hosted Pincushion MCP server. Its tools can send pin replies (which may be emailed to subscribers), create, approve and update pins, change project URLs, queue crits, publish screenshots and report links, notify team channels and create commenter invite links. No payment tools. See \"What the tools can do\" in the README.",
   "author": {
     "name": "Pincushion",
     "url": "https://www.pincushion.io"

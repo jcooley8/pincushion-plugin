@@ -327,7 +327,13 @@ export function recordSecondHumanNudgeShown(markerFile, projectIds) {
 //   - ci / ciProvider: CI-runner classification so mirror and pipeline boots
 //               can be filtered out of the funnel (measurement only).
 //   - client:   the MCP host's normalized clientInfo.name, or 'unknown'.
-export function buildBootEventProps({ version, nonBotPinCount, cloudActive, ci, ciProvider, client } = {}) {
+//   - firstStart: true when this process created the install ID (first start
+//               on this machine). authState splits it: 'signed_in' when a
+//               license key is present, else 'anonymous' (same signal as
+//               cloudActive, named for the funnel).
+//   - is_internal: true when PINCUSHION_INTERNAL is set (our own agents, CI
+//               and QA), so internal runs can be excluded.
+export function buildBootEventProps({ version, nonBotPinCount, cloudActive, ci, ciProvider, client, firstStart, internal } = {}) {
   // Coerce a missing/NaN count to 0 so an unknown pin count safely reads as
   // firstRun:true (an installer we can't prove has activated yet) rather than
   // silently flipping to false.
@@ -339,6 +345,9 @@ export function buildBootEventProps({ version, nonBotPinCount, cloudActive, ci, 
     ci: Boolean(ci),
     ciProvider: ci ? (ciProvider || 'generic') : null,
     client: client || 'unknown',
+    firstStart: Boolean(firstStart),
+    authState: cloudActive ? 'signed_in' : 'anonymous',
+    is_internal: Boolean(internal),
   };
 }
 

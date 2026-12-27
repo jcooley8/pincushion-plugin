@@ -34,7 +34,7 @@ No site feedback yet? Get a free AI crit of your site: https://www.pincushion.io
 
 Try it with no account: add `npx -y pincushion-mcp@latest` to your agent's MCP config and ask *"Show my Pincushion pins."* With no pins yet, it shows a sample pin you can fix with `start_quickstart_demo` on a throwaway demo page. Reading pins works without an account, but `claim_pin` and `fix_and_resolve` change a pin on the server, so they need `npx -y pincushion-mcp@latest login` first.
 
-Requires Node.js 22.22+ or Node.js 24.
+Requires Node.js 22.22+, 24 or 26.
 
 Running from an agent or CI shell with no terminal? `setup` prints copy-paste steps instead: sign in with `login`, then add the server with `claude mcp add --scope project pincushion -- npx -y pincushion-mcp@latest --project-dir .` (Claude Code) or a `.cursor/mcp.json` entry (Cursor).
 
@@ -108,7 +108,7 @@ Run `npx -y pincushion-mcp@latest setup` in the project and select **Codex**. It
 ```toml
 [mcp_servers.pincushion]
 command = "npx"
-args = ["-y", "pincushion-mcp", "--project-dir", ".", "--ref", "readme"]
+args = ["-y", "pincushion-mcp@latest", "--project-dir", ".", "--ref", "readme"]
 ```
 
 Sign-in uses the shared `~/.pincushion/license-key`; never put a key in this
@@ -125,7 +125,7 @@ login without a separate account or embedded key.
   "mcpServers": {
     "pincushion": {
       "command": "npx",
-      "args": ["pincushion-mcp", "--project-dir", ".", "--ref", "readme"]
+      "args": ["pincushion-mcp@latest", "--project-dir", ".", "--ref", "readme"]
     }
   }
 }
@@ -141,7 +141,7 @@ login without a separate account or embedded key.
     "pincushion": {
       "command": "npx",
       "args": [
-        "pincushion-mcp",
+        "pincushion-mcp@latest",
         "--project-dir", ".",
         "--sync-url", "https://your-supabase.com/api",
         "--api-key", "YOUR_API_KEY"
@@ -161,7 +161,7 @@ or `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS)
   "mcpServers": {
     "pincushion": {
       "command": "npx",
-      "args": ["pincushion-mcp", "--project-dir", "/path/to/your/project", "--ref", "readme"]
+      "args": ["pincushion-mcp@latest", "--project-dir", "/path/to/your/project", "--ref", "readme"]
     }
   }
 }
@@ -173,7 +173,7 @@ or `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS)
   "mcpServers": {
     "pincushion": {
       "command": "pnpm",
-      "args": ["dlx", "pincushion-mcp", "--project-dir", "/path/to/your/project", "--ref", "readme"]
+      "args": ["dlx", "pincushion-mcp@latest", "--project-dir", "/path/to/your/project", "--ref", "readme"]
     }
   }
 }
@@ -185,7 +185,7 @@ or `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS)
   "mcpServers": {
     "pincushion": {
       "command": "yarn",
-      "args": ["dlx", "pincushion-mcp", "--project-dir", "/path/to/your/project", "--ref", "readme"]
+      "args": ["dlx", "pincushion-mcp@latest", "--project-dir", "/path/to/your/project", "--ref", "readme"]
     }
   }
 }
@@ -199,7 +199,7 @@ or `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS)
     "pincushion": {
       "command": "npx",
       "args": [
-        "pincushion-mcp",
+        "pincushion-mcp@latest",
         "--project-dir", "/path/to/your/project",
         "--sync-url", "https://your-supabase.com/api",
         "--api-key", "YOUR_API_KEY"
@@ -232,7 +232,7 @@ claude mcp add pincushion -- npx -y pincushion-mcp@latest --project-dir . --sync
   "servers": {
     "pincushion": {
       "command": "npx",
-      "args": ["pincushion-mcp", "--project-dir", ".", "--ref", "readme"]
+      "args": ["pincushion-mcp@latest", "--project-dir", ".", "--ref", "readme"]
     }
   }
 }
@@ -247,7 +247,7 @@ claude mcp add pincushion -- npx -y pincushion-mcp@latest --project-dir . --sync
   "mcpServers": {
     "pincushion": {
       "command": "npx",
-      "args": ["pincushion-mcp", "--project-dir", ".", "--ref", "readme"]
+      "args": ["pincushion-mcp@latest", "--project-dir", ".", "--ref", "readme"]
     }
   }
 }
@@ -262,7 +262,7 @@ claude mcp add pincushion -- npx -y pincushion-mcp@latest --project-dir . --sync
   "mcpServers": {
     "pincushion": {
       "command": "npx",
-      "args": ["pincushion-mcp", "--project-dir", ".", "--ref", "readme"]
+      "args": ["pincushion-mcp@latest", "--project-dir", ".", "--ref", "readme"]
     }
   }
 }
@@ -317,7 +317,7 @@ Chrome bridge boundaries, request limits, and the cloud-grant integration seam.
 ## CLI Flags
 
 ```bash
-npx pincushion-mcp [flags]
+npx pincushion-mcp@latest [flags]
 ```
 
 | Flag | Description | Default |
@@ -469,7 +469,7 @@ capture-only AX). Android (adb/uiautomator) is not supported yet.
 | `add_agency_internal_message` |  | Pilot: append an owner/editor-only internal thread note to one pin. It never enters the public… |
 | `add_agent_reply` |  | Add a reply to an annotation thread (e.g. to ask a clarifying question or note a finding). |
 | `add_bot_reply` |  | Post a Pincushion AI reply to a pin's thread. Hardcodes author="Pincushion AI" and… |
-| `add_member` | Pro | Add a collaborator to a Pincushion project. Developers consume a paid seat and can implement… |
+| `add_member` | Pro | Add a collaborator to a Pincushion project. Developers can implement pins and use a developer… |
 | `approve_pin` |  | Mark a pin as approved for implementation. Approval is the user's decision: show the user the… |
 | `archive_agency_label` |  | Pilot: archive one owner/editor-only agency label. Archived labels cannot be applied or used in… |
 | `assign_pin_to_agent` |  | Assign a pin directly to your local coding agent. Assigning an open pin approves it, which is… |
@@ -486,7 +486,7 @@ capture-only AX). Android (adb/uiautomator) is not supported yet.
 | `create_agent_pin` |  | File a pin as a THIRD-PARTY agent — the write half of the browser-agent → coding-agent handoff.… |
 | `create_critique_pin` |  | Create a pin authored by Pincushion AI. ONLY call this from the pincushion-critic subagent,… |
 | `create_invite_link` |  | Generate a Figma-style shareable invite URL for a project. The recipient opens it, enters their… |
-| `create_share_report` |  | Mint a public read-only crit report link (pincushion.io/r/<token>) for a project: numbered pins… |
+| `create_share_report` |  | Mint a crit report link (pincushion.io/r/<token>) for a project: numbered pins with threads,… |
 | `create_slack_install_link` |  | Generate an Add-to-Slack OAuth URL pre-bound to a project. Most users should prefer the public… |
 | `export_agency_evidence` |  | Pilot: produce a bounded owner/editor-only structured export for one project, filtered exactly… |
 | `fix_and_resolve` |  | Resolve a pin after applying a code fix. Transitions the pin directly to "resolved" status so it… |
@@ -859,6 +859,8 @@ Pincushion sends anonymous MCP usage analytics to PostHog (US cloud), **on by de
 
 **Sent, per tool call:** the tool name, its duration, whether it failed and a short error class (never the error text), the MCP client's name and version (e.g. `claude-code 2.1.0`), and the names of the arguments the tool's schema defines. Identity is the random install id in `~/.pincushion/install-id`, or a SHA-256 hash of your license key once you're signed in.
 
+**Sent, once per start:** an `mcp boot` event with the server version, whether this is the first start on this machine (`firstStart`), whether you're signed in (`authState`: `signed_in` or `anonymous`), whether it runs in CI, the MCP client's name, and `is_internal` (true only when `PINCUSHION_INTERNAL=1`, which Pincushion's own agents, CI and QA set so their runs can be excluded).
+
 **Never sent:** tool arguments, tool results, page URLs, pin text, emails, tokens or license keys. Every event is rebuilt from that allowlist before it leaves the machine (`lib/mcp-analytics.js`).
 
 **Turn it off** (any one works):
@@ -871,9 +873,9 @@ The first run prints one line about this to stderr (never stdout), then stores `
 
 ## Troubleshooting
 
-### "Pincushion needs Node.js 22.22+ or Node.js 24"
+### "Pincushion needs Node.js 22.22+, 24 or 26"
 
-Your `node` is older than the supported releases. Node.js 24 (LTS) works, and so does Node.js 22.22 or a later 22.x. Node.js 20 and older, and Node.js 22.0 to 22.21, do not. Install Node.js 24 LTS from https://nodejs.org, or use nvm, then rerun the command:
+Your `node` is older than the supported releases. Node.js 24 and 26 work, and so does Node.js 22.22 or a later 22.x. Node.js 20 and older, and Node.js 22.0 to 22.21, do not. Install Node.js 24 LTS from https://nodejs.org, or use nvm, then rerun the command:
 
 ```bash
 nvm install 24 && nvm use 24
@@ -886,7 +888,7 @@ If your editor launches the MCP server, restart it so it picks up the new Node.j
 
 ### "Module not found" error
 
-Use Node.js 22.22+ or Node.js 24. Node.js 18 and Node.js 20 are unsupported:
+Use Node.js 22.22+, 24 or 26. Node.js 18 and Node.js 20 are unsupported:
 
 ```bash
 node --version
@@ -931,7 +933,7 @@ Or use `npx` to let it find the package:
 ```json
 {
   "command": "npx",
-  "args": ["pincushion-mcp", "--project-dir", ".", "--ref", "readme"]
+  "args": ["pincushion-mcp@latest", "--project-dir", ".", "--ref", "readme"]
 }
 ```
 

@@ -4,7 +4,7 @@
 
 You are configuring Cline. Add one local stdio server. Do not ask the user for an API key, password, or license key, and do not put one in the settings file. The npm package is `pincushion-mcp`. Leave its version alone.
 
-Requires Node.js 22.22 or newer, or Node.js 24. `npx` downloads the package. Nothing else is installed.
+Requires Node.js 22.22 or newer in the 22.x line, 24 or 26. `npx` downloads the package. Nothing else is installed.
 
 ## 1. Write cline_mcp_settings.json
 

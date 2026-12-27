@@ -34,6 +34,7 @@ import { writeFileSync, mkdirSync, chmodSync, readFileSync } from 'fs';
 import { homedir, platform } from 'os';
 import { join, dirname } from 'path';
 import { randomBytes } from 'crypto';
+import { currentInstallRef, normalizeInstallRef } from './lib/install-ref.js';
 
 // Open the canonical www host directly — pincushion.io 307-redirects to www, and
 // the post-redirect origin (https://www.pincushion.io) is what GIS checks against
@@ -45,6 +46,9 @@ const DEFAULT_SYNC_URL = 'https://dpsqzszdviltqvethxbr.supabase.co/functions/v1/
 // person to open that link "within 15 minutes", so the listener waits as long.
 export const LOGIN_TIMEOUT_MINUTES = 15;
 const TIMEOUT_MS = LOGIN_TIMEOUT_MINUTES * 60 * 1000;
+// npx installs only a `pincushion-mcp` binary, so every failure names the full
+// command. It ends the message without quotes or a period, ready to copy.
+const RUN_LOGIN = 'run this in your terminal: npx -y pincushion-mcp@latest login';
 const DEVELOPER_SETUP_SOURCES = new Set(['setup', 'claim']);
 const LOOPBACK_SECURITY_HEADERS = Object.freeze({
   'Cache-Control': 'no-store',
@@ -81,11 +85,17 @@ export function buildLoginUrl({
   developerSetupIntent = false,
   developerSetupSource,
   entry = loginEntryPath(),
+  ref = currentInstallRef(),
 } = {}) {
   const url = new URL(base);
   url.searchParams.set('port', String(port));
   url.searchParams.set('state', String(state));
   if (entry === 'plugin') url.searchParams.set('entry', 'plugin');
+  // Analytics-only: the install ref tag (lib/install-ref.js), so a brand-new
+  // account records where it was installed from at signup. Its own key, not
+  // `ref`, so it never replaces the landing visit's ref.
+  const installRef = normalizeInstallRef(ref);
+  if (installRef) url.searchParams.set('install_ref', installRef);
   // Ask the sign-in page to deliver the key in a POST body. A GET callback
   // puts the account key in the browser's history. GET stays accepted below
   // for sign-in pages deployed before this transport existed.
@@ -277,7 +287,7 @@ export async function runLogin({ developerSetupIntent = false, developerSetupSou
       // POSTing a key to the loopback.
       if (gotState !== state) {
         res.writeHead(400, loopbackHeaders('text/html; charset=utf-8'));
-        res.end(page('Login failed', 'Security check failed (state mismatch). Please run pincushion login again.'));
+        res.end(page('Login failed', 'Security check failed (state mismatch). To try again, ' + RUN_LOGIN));
         console.error('login: state mismatch — ignoring callback');
         if (!stateMismatchReported) {
           stateMismatchReported = true;
@@ -287,7 +297,7 @@ export async function runLogin({ developerSetupIntent = false, developerSetupSou
       }
       if (!key) {
         res.writeHead(400, loopbackHeaders('text/html; charset=utf-8'));
-        res.end(page('Login failed', 'No license key was returned. Please try again.'));
+        res.end(page('Login failed', 'No license key was returned. To try again, ' + RUN_LOGIN));
         fail('login_no_key');
         return;
       }
@@ -298,7 +308,7 @@ export async function runLogin({ developerSetupIntent = false, developerSetupSou
         chmodSync(keyFile, 0o600);
       } catch (e) {
         res.writeHead(500, loopbackHeaders('text/html; charset=utf-8'));
-        res.end(page('Login failed', 'Could not write the key file: ' + e.message));
+        res.end(page('Login failed', 'Could not write the key file: ' + e.message + '. Fix that, then ' + RUN_LOGIN));
         console.error('login: failed to write', keyFile, '-', e.message);
         fail('login_key_write_failed');
         return;
@@ -312,7 +322,7 @@ export async function runLogin({ developerSetupIntent = false, developerSetupSou
       finish(0);
     });
 
-    server.on('error', (e) => { console.error('login: loopback server error -', e.message); fail('login_loopback_error'); });
+    server.on('error', (e) => { console.error('login: loopback server error -', e.message + '. To try again, ' + RUN_LOGIN); fail('login_loopback_error'); });
 
     server.listen(0, '127.0.0.1', () => {
       const { port } = server.address();
@@ -324,7 +334,7 @@ export async function runLogin({ developerSetupIntent = false, developerSetupSou
     });
 
     const timer = setTimeout(() => {
-      console.error(`login: timed out after ${LOGIN_TIMEOUT_MINUTES} minutes with no response.`);
+      console.error(`login: timed out after ${LOGIN_TIMEOUT_MINUTES} minutes with no response. To try again, ${RUN_LOGIN}`);
       fail('login_timeout');
     }, TIMEOUT_MS);
   });
@@ -355,7 +365,7 @@ export function resetAgentSignInForTests() {
 // Non-blocking browser sign-in for the sign_in MCP tool. A second call while
 // the link is still valid returns the same URL. The license key is written to
 // the key file and is not part of the tool result.
-export async function beginAgentSignIn({ openImpl = openUrl, now = Date.now() } = {}) {
+export async function beginAgentSignIn({ openImpl = openUrl, now = Date.now(), telemetry } = {}) {
   if (licenseFilePresent() || agentSignIn?.done) {
     return { status: 'signed_in', method: agentSignIn?.done ? 'browser' : 'license_file' };
   }
@@ -416,6 +426,9 @@ export async function beginAgentSignIn({ openImpl = openUrl, now = Date.now() } 
     res.end(page("You're signed in", 'You can close this tab and return to your editor.', { scrubCallbackQuery: true }));
     clearTimeout(agentSignIn?.timer);
     try { server.close(); } catch { /* the result is already saved */ }
+    // Activation funnel step "MCP server authenticated" for the sign_in tool:
+    // the same alias + mcp_login_completed as `pincushion login`, never the email.
+    await recordSignedInIdentity({ email: params.get('email') || '', licenseKey: key, source: 'sign_in_tool', plan: params.get('plan') || 'free' }, telemetry);
   });
   try {
     await new Promise((resolve, reject) => {

@@ -4,8 +4,9 @@ Teammates and clients pin feedback on your live app in
 [Pincushion](https://www.pincushion.io). Each pin is a work packet: page URL,
 CSS selector, screenshot, DOM snippet, viewport and thread. This bundle connects
 your agent to the hosted Pincushion MCP server at
-`https://www.pincushion.io/api/mcp` and adds skills to read the pins, implement
-the approved ones in your repository and record the commit on each pin.
+`https://www.pincushion.io/api/mcp` and adds skills to start a first crit, read the
+pins, implement the approved ones in your repository and record the commit on
+each pin. The skills only use tools the hosted server offers.
 
 This is the same URL as the Pincushion connector, so installing both gives one
 set of tools. The bundle contains only Markdown and JSON files: no local server,
@@ -20,10 +21,11 @@ used. The bundle never reads or stores a credential on your machine.
 
 | Skill | What it does |
 | --- | --- |
-| `pins` | Lists the open pins, grouped by page |
+| `setup` | First run: checks the connected project, offers a first crit when there is no feedback yet, and shows the pins |
+| `pins` | Lists the open pins, grouped by page; with none, offers to start a crit |
 | `feedback-summary` | Counts by status, page and component, with a suggested order |
 | `implement` | Implements approved pins one page at a time and records each commit |
-| `resolve` | Closes a pin once its feedback is addressed |
+| `record-fix` | Records the fix (or a note) on one pin; you resolve it in the Pincushion app |
 
 ## What the tools can do
 

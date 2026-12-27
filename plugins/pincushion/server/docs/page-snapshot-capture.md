@@ -101,7 +101,8 @@ Chromium binary, otherwise the obligation remains pending.
    open pin's `id` and `element.selector`, and the **exact `page_url` string**
    they carry. The snapshot is keyed by that string verbatim (trailing slash,
    `www.`, everything). Roast-motion note: the project must be registered with
-   `commentAccess: 'open'` (the default) so a recipient's fresh account can see
+   `commentAccess: 'open'` (a new project is invite-only
+   unless you set it) so a recipient's fresh account can see
    these pins live after signing up.
 
 2. **Open the page** at viewport 1280×900.

@@ -9,13 +9,15 @@ Josh or the agent he hands it to.
 
 | Tool | Listing | Built in this repository | Still needed (Josh) |
 |---|---|---|---|
+| Claude directory (claude.ai, Cowork, Claude Code) | Not listed | Hosted MCP at `/api/mcp` with OAuth discovery, DCR and tool annotations; public plugin repository; `/privacy`, `/terms`, `/support`, `/mcp` | Submit the plugin bundle, then the connector, at claude.ai/directory/manage (text below) |
+| ChatGPT and Codex app directory | Not listed | `pincushion-chatgpt/` builds the app ZIP; `/.well-known/openai-apps-challenge` is routed; `submission/review-test-cases.json` | Publisher verification, reviewer account, demo recording, submit (see `pincushion-chatgpt/submission/README.md`) |
 | Claude Code | Live: plugin marketplace in the public `jcooley8/pincushion-plugin` repository (`claude plugin marketplace add jcooley8/pincushion-plugin`, then `claude plugin install pincushion@pincushion`) | `pincushion-agent-plugin/` (Claude Code, Codex and Cursor manifests, eight skills, Cursor rules). Claude Code runs the bundled server; staged with the published `pincushion-mcp` by `scripts/stage-agent-plugin-marketplace.mjs` and published with `/ops omarchy publish-agent-plugin push` | Optional: submit the public repository to the community marketplace at platform.claude.com/plugins/submit |
 | Codex | Live: repository marketplace (`codex plugin marketplace add jcooley8/pincushion-plugin`) | Same plugin, `.codex-plugin/plugin.json` and `.agents/plugins/marketplace.json` | Nothing to submit. The official Codex directory lists a local stdio server only after OpenAI allowlists the org, or a hosted HTTPS server |
 | Cursor | Cursor Marketplace: not listed yet | Same plugin, `.cursor-plugin/plugin.json` and the repository's `.cursor-plugin/marketplace.json`; one-click deeplink on pincushion.io | Submit https://github.com/jcooley8/pincushion-plugin at cursor.com/marketplace/publish |
 | VS Code | Visual Studio Marketplace: live, `pincushion.pincushion-feedback` 0.2.4 | `pincushion-vscode/`, `publish-vscode.yml` | — (the homepage links the listing and the one-click MCP install) |
 | VS Code (Open VSX, read by Cursor, Windsurf, VSCodium) | Not listed | `publish-vscode.yml` publishes to Open VSX when the `OVSX_PAT` secret exists | Eclipse account, Open VSX publisher agreement, claim the `pincushion` namespace, add `OVSX_PAT`, run Publish VS Code extension |
 | Claude Desktop | Anthropic desktop extension directory | `scripts/build-mcpb-release.mjs` builds `pincushion.mcpb`; `mcpb validate` passes (icon 128 px, 512 recommended) | Submit at clau.de/desktop-extension-submission; choose where the public `.mcpb` download lives (the release assets on the private repository are not public) |
-| Official MCP Registry | Live: `io.github.jcooley8/pincushion` 1.12.4 | The `mcp-v*` release republishes it | — |
+| Official MCP Registry | Live: `io.github.jcooley8/pincushion` 1.16.0 with the hosted `streamable-http` remote (checked 2026-12-10) | The `mcp-v*` release republishes it | — |
 | GitHub MCP Registry and the VS Code MCP gallery | Not listed (`api.mcp.github.com` search returns nothing) | Official registry entry exists | Curation is manual: post an onboarding request in github/github-mcp-server discussions (see below). `server.json` `repository` now points at the public `jcooley8/pincushion-plugin`; the registry shows it from the next `mcp-v*` release |
 | Cline | Not listed | Public README, `llms-install.md` and a 400×400 logo live in the public repository | Open the submission issue at github.com/cline/mcp-marketplace (text below) |
 | Windsurf (now Devin Desktop) | No third-party submission exists | — | Nothing to submit. Its MCP list is the union of registries the team admin configures, in the official registry schema, so the official registry entry covers it |
@@ -23,6 +25,64 @@ Josh or the agent he hands it to.
 
 Figma and Zapier are not pursued (Josh, 2026-11-02); the homepage and the
 automate guide no longer mention them.
+
+## Claude directory (connector and plugin bundle)
+
+Submit at claude.ai/directory/manage: the plugin bundle first, then the MCP
+connector, then pair them so one listing installs both.
+
+**OAuth note (2026-12-10):** production shows one claude.ai custom connector
+completing the hosted flow on 2026-12-10 (dynamic registration, one code,
+refreshes since), so the claude.ai path works. Loopback clients (Claude Code,
+Cursor) were pinned to the port they first registered with; PR #1610 stores
+loopback callbacks without a port. `/mcp` still calls hosted sign-in
+experimental. Before submitting the connector, connect it once from claude.ai
+and once from Claude Code and keep the receipts, as step 5 of
+`docs/security/hosted-mcp-oauth-pilot.md` asks.
+
+**Already satisfied:** HTTPS remote server; RFC 9728 and RFC 8414 discovery;
+PKCE S256; dynamic client registration with `https://claude.ai/api/mcp/auth_callback`
+on the allowlist; every hosted tool declares `readOnlyHint`/`destructiveHint`;
+docs https://www.pincushion.io/mcp, privacy https://www.pincushion.io/privacy,
+terms https://www.pincushion.io/terms, support https://www.pincushion.io/support;
+icon `store-assets/logo-tomato-master.png`.
+
+**Still needed (Josh):** a paid Claude plan on the submitting account; a
+reviewer test account with one project that already has a few pins (not demo
+pins) so the reviewer sees real tools return data.
+
+**Name:** Pincushion
+
+**One-liner (≤200 chars):**
+> Clients and teammates pin feedback on your live site. Your AI agent reads each
+> pin (page, selector, screenshot, thread), fixes it in your repo and marks it
+> done.
+
+**Description (≤2,000 chars):**
+> Pincushion turns visual feedback on a live web app into work your AI agent can
+> ship. Anyone you share a review link with can drop a pin on the exact element:
+> clients and reviewers are free and need nothing installed. Each pin carries the
+> page URL, CSS selector, screenshot, viewport, comment thread and acceptance
+> criteria.
+>
+> Connect Pincushion and ask Claude for your open feedback. Claude can list the
+> actionable pins in a project, read one pin with its full context, claim it,
+> reply in the pin's thread, and record what it changed so the reviewer can
+> check the fix. Pincushion can also run an AI critique of a page and turn the
+> findings into pins.
+>
+> Typical prompts: "Show my Pincushion feedback summary", "Fix the approved pins
+> on the pricing page", "Reply to the client on the header pin and mark it ready
+> for review".
+>
+> Sign-in uses your Pincushion account in the browser and you pick one project
+> to share; no API key goes into Claude. A free plan is available, and every new
+> account starts with a 14-day Pro trial without a card.
+
+**Categories:** Developer tools; Design; Productivity.
+
+**Plugin bundle:** repository https://github.com/jcooley8/pincushion-plugin;
+it bundles the local `pincushion-mcp` server and eight skills for the fix loop.
 
 ## Anthropic desktop extension directory (MCPB)
 
@@ -64,7 +124,7 @@ Post in github/github-mcp-server Discussions (Q&A), after an `mcp-v*` release
 publishes the `server.json` that points at the public repository:
 
 > **Onboarding request: io.github.jcooley8/pincushion**
-> Already in the Official MCP Registry (latest 1.12.4, active), npm package
+> Already in the Official MCP Registry (latest 1.16.0, active, with a hosted streamable-http remote), npm package
 > `pincushion-mcp`, stdio transport. Source and install notes:
 > https://github.com/jcooley8/pincushion-plugin. Website:
 > https://www.pincushion.io. Privacy: https://www.pincushion.io/privacy.

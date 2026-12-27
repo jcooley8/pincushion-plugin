@@ -42,6 +42,7 @@ const SAFE_ERROR_CODES = new Set([
   'not_authorized',
   'seat_limit_reached',
   'editor_seat_limit',
+  'developer_seat_limit',
   'system_bot_role_locked',
   'system_bot_remove_blocked',
   'member_operation_failed',
@@ -120,6 +121,7 @@ const SAFE_PROVIDER_CODES = new Set([
   'project_not_found',
   'not_authorized',
   'editor_seat_limit',
+  'developer_seat_limit',
   'seat_limit_reached',
   'system_bot_role_locked',
   'system_bot_remove_blocked',
@@ -184,6 +186,9 @@ const DEFAULT_MESSAGES = Object.freeze({
   no_slack_link: 'No Slack account is linked to this Pincushion account.',
   claim_token_invalid_or_expired: 'The Slack claim token is invalid or expired.',
   editor_seat_limit: 'The project has reached its editor seat limit.',
+  // An agent write by an owner or Editor when every developer seat on the
+  // project is in use. A seat refusal, never the AI-action quota; reads work.
+  developer_seat_limit: 'All developer seats on this project are in use. Ask the project owner to free a seat in People or add seats. Reading pins still works.',
   seat_limit_reached: 'The project has reached its editor seat limit.',
   page_url_not_registered: 'This page URL is not under any URL registered for this project, so the request could not be completed. Ask the project owner to register that URL via configure_project, then retry. Nothing was changed.',
   project_read_only: 'This project is not active, so it cannot invite people, collect pins, run crits, or connect an agent. Upgrade at https://www.pincushion.io/pricing?ref=mcp-read-only, or switch which project is active at https://www.pincushion.io/app. Nothing was deleted.',

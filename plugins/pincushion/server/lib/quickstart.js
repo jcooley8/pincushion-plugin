@@ -142,6 +142,25 @@ export function buildQuickstartInvitation() {
 export const MCP_LOCAL_SETUP_COMMAND = 'npx -y pincushion-mcp@latest setup --ref mcp-local';
 export const MCP_LOCAL_CRIT_URL = 'https://www.pincushion.io/crit?ref=mcp-local';
 
+// Direct signup link for the sign-in invitation. Param names match what the
+// landing signup-attribution.js keeps (ref + utm_source/utm_medium).
+export const MCP_SIGNUP_URL = 'https://www.pincushion.io/signup?utm_source=mcp&utm_medium=cli&ref=mcp-local';
+export const MCP_SIGNIN_INVITE = `Like what you see? Free account: call the sign_in tool, or sign up at ${MCP_SIGNUP_URL}`;
+
+// One-line stderr variant: shown once at startup, so one process = one session.
+export const MCP_SIGNIN_INVITE_STDERR = `Free account: ${MCP_SIGNUP_URL}`;
+
+// Returns the invitation the first time it is called in a session, then null,
+// so the sample pin never nags. Each server process creates one gate.
+export function createSigninInviteGate() {
+  let shown = false;
+  return () => {
+    if (shown) return null;
+    shown = true;
+    return MCP_SIGNIN_INVITE;
+  };
+}
+
 // Short enough for an agent to paste to the user verbatim. The agent may have
 // no terminal (an editor or registry install), so the sign_in tool comes
 // first and the terminal command is the alternative.
@@ -158,7 +177,7 @@ export function buildLocalOnlyBanner() {
 // get_feedback_summary) so the first exchange still shows what a pin looks
 // like. In-memory only — the sample is never written to .feedback/annotations/
 // or counted anywhere; the real result fields are left untouched.
-export function buildLocalOnlySample() {
+export function buildLocalOnlySample({ invite = null } = {}) {
   const p = DEMO_PINS[0];
   return {
     sample: true,
@@ -173,6 +192,7 @@ export function buildLocalOnlySample() {
     tryIt: 'Call start_quickstart_demo to fix this sample pin on a throwaway copy of the demo page (~60s, nothing written to your project or the cloud).',
     nextStep: `To see real pins from your own app, call the sign_in tool (or, in a terminal, run: ${MCP_LOCAL_SETUP_COMMAND})`,
     freeCrit: MCP_LOCAL_CRIT_URL,
+    ...(invite ? { signInInvite: invite } : {}),
   };
 }
 

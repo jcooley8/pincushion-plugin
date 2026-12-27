@@ -10,7 +10,7 @@ import { randomBytes } from 'crypto';
 import { fileURLToPath } from 'url';
 import { readFileSync, readdirSync, lstatSync, realpathSync } from 'fs';
 import {
-  detectProjectDefaults, writeEditorMcpConfig, buildManualSteps,
+  detectProjectDefaults, writeEditorMcpConfig, buildAgentConnectSteps, buildManualSteps,
   buildSignInRequiredExit, getEditorChoice, normalizeEditorChoice,
 } from './lib/setup-core.js';
 import { captureConnectFailed, captureEvent, getInstallId } from './lib/posthog.js';
@@ -731,7 +731,7 @@ export async function runSetup(argv = [], opts = {}) {
   };
   const askOverride = typeof opts.ask === 'function' ? opts.ask : null;
 
-  if (!input.isTTY) { output.write('This shell is not interactive, so setup stopped before sign-in. Nothing was changed and no critique was started.\n' + buildManualSteps() + '\n\n' + buildCollaborationCta() + '\n'); return 1; }
+  if (!input.isTTY) { output.write('This shell is not interactive, so setup stopped before sign-in. Nothing was changed and no critique was started.\n\n' + buildAgentConnectSteps({ cwd, projectId: requestedProjectId }) + '\n\n' + buildManualSteps() + '\n\n' + buildCollaborationCta() + '\n'); return 1; }
 
   // An old copy cached by npx keeps running until someone says so (bounded,
   // never blocks setup; skipped in tests/CI and with PINCUSHION_NO_UPDATE_CHECK=1).
@@ -748,6 +748,17 @@ export async function runSetup(argv = [], opts = {}) {
       try { capture(getInstallId(), 'setup outdated', { version: update.current, latestVersion: update.latest }); } catch { /* telemetry is best-effort */ }
     }
     await askQuestion('  Press Enter to start. ');
+    // Activation funnel step "agent connect started" for the CLI path. Sent on the
+    // hashed license id when already signed in, else the install ID (lib/posthog.js).
+    // Booleans only: never the ref value, path or any account detail.
+    const existingKey = resolveLicenseKey() || null;
+    try {
+      capture(existingKey, 'mcp_setup_started', {
+        signed_in: !!existingKey,
+        has_ref: !!setupRef,
+        has_project_id: !!requestedProjectId,
+      });
+    } catch { /* telemetry is best-effort */ }
 
     // 1. Sign in — REQUIRED GATE. Everything after this needs a cloud account, so
     // a declined sign-in exits early with an honest message (never fakes setup).
@@ -926,13 +937,20 @@ export async function runSetup(argv = [], opts = {}) {
 
     if (!project?.projectId) { w('  Incomplete: no authenticated project binding. Setup stopped before editor connection or critique.\n'); return 1; }
 
-    // 3. Editor config — detection can suggest, but never selects or silently
-    // falls back to another editor. Codex uses project-local config.toml.
+    // 3. Editor config — detection only fills the default shown in the prompt.
+    // Enter accepts that default; without one, or on a typo, ask again. Only an
+    // explicit "s" (or three unusable answers) skips. Never fall back silently.
     const detectedEditor = getEditorChoice(detected.editor);
     w(`\n  3. Which coding agent should read this project's pins?\n`);
-    if (detectedEditor) w(`     Detected: ${detectedEditor.label}.\n`);
+    if (detectedEditor) w(`     Detected: ${detectedEditor.label}. Press Enter to use it.\n`);
     w('     Type claude, cursor, vscode or codex (s to skip).\n');
-    const selectedEditor = normalizeEditorChoice(await askQuestion('  Editor: '));
+    let selectedEditor = null;
+    for (let attempt = 0; attempt < 3 && !selectedEditor; attempt += 1) {
+      const answer = String(await askQuestion(detectedEditor ? `  Editor: [${detectedEditor.id}] ` : '  Editor: ') || '').trim();
+      if (/^(s|skip)$/i.test(answer)) break;
+      selectedEditor = answer ? normalizeEditorChoice(answer) : detectedEditor?.id || null;
+      if (!selectedEditor && attempt < 2) w(`     ${answer ? 'That is not one of the choices.' : 'Nothing chosen yet.'} Type claude, cursor, vscode or codex, or s to skip.\n`);
+    }
     let inheritedMcpConsent = false;
     let runtimeBinding;
     let editorResult = { action: 'skipped', path: '', editor: null };

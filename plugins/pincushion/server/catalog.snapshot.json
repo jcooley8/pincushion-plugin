@@ -1,5 +1,5 @@
 {
-  "version": "1.16.0",
+  "version": "1.17.1",
   "tools": [
     {
       "name": "add_agency_internal_message",
@@ -21,7 +21,7 @@
     },
     {
       "name": "add_member",
-      "description": "Add a collaborator to a Pincushion project. Developers consume a paid seat and can implement pins. Commenters are free and unlimited. Returns an upgrade prompt if the seat limit is reached.",
+      "description": "Add a collaborator to a Pincushion project. Developers can implement pins and use a developer seat only once they connect a coding agent. Commenters are free and unlimited.",
       "pro": true,
       "soft": false
     },
@@ -93,7 +93,7 @@
     },
     {
       "name": "confirm_project_setup",
-      "description": "Create or update the project after one explicit confirm. The name comes from the detected site or repo. Requires confirmed: true and the proposalId from propose_project_setup. Pass active true to mark a new project active. Omit active and the first project on the account defaults to active. Allow does not create a project. A mismatch returns the fresh proposal instead of writing. Needs sign_in: the project counts as confirmed only after your Pincushion account accepts the registration; otherwise it returns an error with the reason (for example a plan limit) and confirms nothing. Once confirmed, it is saved for this folder and the signed-in account in .feedback/.first-crit/setup-project.json and is the default project of start_first_crit and of list_setup_pins, get_actionable_pins, implement_approved_pins, get_implementation_packet, get_annotations, get_feedback_summary and get_time_to_fix_metrics, also after a restart; if it cannot be saved the answer says so (selectionSaved: false) and it is not the default. The detected URLs the user confirmed count for start_first_crit even if an agent added them earlier. A folder already configured with --project-id or PINCUSHION_PROJECT_ID keeps that project: confirming changes nothing there, and another projectId returns folder_configured_for_other_project.",
+      "description": "Create or update the project after one explicit confirm. The name comes from the detected site or repo. Requires confirmed: true and the proposalId from propose_project_setup. Pass active true to mark a new project active. Omit active and a new project is active whenever the plan has room: always on trial, Pro or Team, and on Free when no other project is active. Allow does not create a project. A mismatch returns the fresh proposal instead of writing. Needs sign_in: the project counts as confirmed only after your Pincushion account accepts the registration; otherwise it returns an error with the reason (for example a plan limit) and confirms nothing. Once confirmed, it is saved for this folder and the signed-in account in .feedback/.first-crit/setup-project.json and is the default project of start_first_crit and of list_setup_pins, get_actionable_pins, implement_approved_pins, get_implementation_packet, get_annotations, get_feedback_summary and get_time_to_fix_metrics, also after a restart; if it cannot be saved the answer says so (selectionSaved: false) and it is not the default. The detected URLs the user confirmed count for start_first_crit even if an agent added them earlier. A folder already configured with --project-id or PINCUSHION_PROJECT_ID keeps that project: confirming changes nothing there, and another projectId returns folder_configured_for_other_project.",
       "pro": false,
       "soft": false
     },
@@ -117,13 +117,13 @@
     },
     {
       "name": "create_invite_link",
-      "description": "Generate a Figma-style shareable invite URL for a project. The recipient opens it, enters their name + email, and joins as the specified role. Returns the share URL plus expiry. Owners can mint Editor and Commenter links; Editors can mint Commenter links only. Editor links consume a paid seat on redemption.",
+      "description": "Generate a Figma-style shareable invite URL for a project. The recipient opens it, enters their name + email, and joins as the specified role. Returns the share URL plus expiry. Owners can mint Editor and Commenter links; Editors can mint Commenter links only. Joining as Editor uses no seat; a developer seat is used once that person connects a coding agent.",
       "pro": false,
       "soft": false
     },
     {
       "name": "create_share_report",
-      "description": "Mint a public read-only crit report link (pincushion.io/r/<token>) for a project: numbered pins with threads, screenshots, status, and the branch/PR/deploy/AI-verification trail. Anyone with the link can view it — no extension, no account, nothing to install. Free on every plan. Perfect for handing a design crit to a founder/client, or showing stakeholders what shipped. Optionally scope to a single page URL. Links never expire unless expiresInDays is set; viewers see live pin status.",
+      "description": "Mint a crit report link (pincushion.io/r/<token>) for a project: numbered pins with threads, screenshots, status, and the branch/PR/deploy/AI-verification trail. Anyone with a public link can view it, with no extension, no account and nothing to install. A new public link also lets anyone holding it add a pin or reply with just a name, so tell the user it is not view-only (an owner or editor can turn guest pins off on the link; project_members links never allow guests). Free on every plan. Perfect for handing a design crit to a founder/client, or showing stakeholders what shipped. Optionally scope to a single page URL. Links never expire unless expiresInDays is set; viewers see live pin status.",
       "pro": false,
       "soft": false
     },
@@ -153,7 +153,7 @@
     },
     {
       "name": "get_actionable_pins",
-      "description": "Get all pins waiting for developer attention. Returns three categories: (1) \"auto-agent\" — pins explicitly sent to the agent via \"Send to Agent\"; (2) \"follow-up\" — previously implemented pins with new user comments; (3) \"review\" — open reviewer comments that a developer has not yet picked up (the standard team collaboration queue). Use this as your starting point for both auto-agent workflows and manual review sessions.",
+      "description": "Get all pins waiting for developer attention. Returns three categories: (1) \"auto-agent\" — pins explicitly sent to the agent via \"Send to Agent\"; (2) \"follow-up\" — previously implemented pins with new user comments; (3) \"review\" — open reviewer comments that a developer has not yet picked up (the standard team collaboration queue). Use this as your starting point for both auto-agent workflows and manual review sessions. The read-only onboarding DEMO pin is listed with demo: true and is not counted in totalActionable.",
       "pro": false,
       "soft": false
     },
@@ -285,7 +285,7 @@
     },
     {
       "name": "invite_teammate",
-      "description": "Create one shareable invite link for a teammate. Commenter is free and the default. The result is the join URL. Editor invites use a paid seat.",
+      "description": "Create one shareable invite link for a teammate. Commenter is free and the default. The result is the join URL. An Editor uses a developer seat only once they connect a coding agent.",
       "pro": false,
       "soft": false
     },

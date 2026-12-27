@@ -389,12 +389,23 @@ async function acceptLifecycleMutation(config, candidate, pageUrl, pageTitle) {
   return { ok: true, annotation, remote: true };
 }
 
+const DEVELOPER_SEAT_LIMIT_MESSAGE = safeErrorResponse(null, { code: 'developer_seat_limit' }).message;
+
 // Shared decoration for metered tools: await the cloud push and, when the
 // server rejected it with 402 quota_exceeded, splice the upgrade payload into
 // the tool result so the agent (and the human reading the transcript) sees
 // WHY the action didn't sync — the local change still applied.
 async function pushMeteredAndDecorate(config, ann, pageUrl, pageTitle, result) {
   const push = await pushAnnotationToSupabase(config, ann, pageUrl, pageTitle);
+  // Every developer seat on the project is in use: a seat refusal with its own
+  // code, never folded into the AI-action quota path below.
+  if (!push.ok && push.status === 402 && push.body?.error === 'developer_seat_limit') {
+    result.success = false;
+    result.error = 'developer_seat_limit';
+    result.message = DEVELOPER_SEAT_LIMIT_MESSAGE;
+    result.warning = 'This action was NOT synced to the cloud because no developer seat is free. The local change applied, but stakeholders/integrations will not see it.';
+    return result;
+  }
   if (!push.ok && push.status === 402 && push.body?.error === 'quota_exceeded') {
     result.success = false;
     result.error = 'quota_exceeded';
@@ -597,6 +608,10 @@ function remoteCreationOutcome(result, candidate, { allowAbsent = false } = {}) 
     if (status === 0 || status === 408 || status >= 500) {
       return pendingCreationOutcome(status === 0 ? 'network_error' : 'remote_unavailable');
     }
+    // A full developer seat count is a seat refusal, not the AI-action quota.
+    if (status === 402 && code === 'developer_seat_limit') {
+      return rejectedCreationOutcome(SUBMISSION_DELIVERY_STATUSES.rejectedRemote, code);
+    }
     if (status === 402 || status === 429 || code === 'quota_exceeded') {
       return rejectedCreationOutcome(SUBMISSION_DELIVERY_STATUSES.rejectedQuota, code || 'quota_exceeded');
     }
@@ -793,7 +808,9 @@ async function submitNewAnnotation(config, {
       deliveryStatus: receipt.deliveryStatus,
       retryable: receipt.retryable,
       error: receipt.error || 'submission_pending',
-      message: receipt.outcome === 'rejected'
+      message: receipt.error === 'developer_seat_limit'
+        ? DEVELOPER_SEAT_LIMIT_MESSAGE
+        : receipt.outcome === 'rejected'
         ? 'The cloud rejected this pin submission. No local actionable pin was written.'
         : 'The cloud has not confirmed this pin submission. It is retained for reconciliation and no local actionable pin was written.',
     });
@@ -1926,7 +1943,10 @@ export async function toolGetComponentFeedback(config, { componentName }, fetchR
   };
 }
 
-export async function toolResolveAnnotation(config, { annotationId, comment, resolvedBy }, fetchRemote = null) {
+export async function toolResolveAnnotation(config, args, fetchRemote = null) {
+  const { comment, resolvedBy } = args || {};
+  const annotationId = resolvePinIdArg(args);
+  if (!annotationId) return missingPinIdError(args);
   const allData = await readAllAnnotations(config, fetchRemote);
 
   for (const [entryKey, data] of Object.entries(allData)) {
@@ -2933,8 +2953,10 @@ export async function toolGetImplementationPacket(config, { pageUrl, projectId }
 // drops a trigger file in .feedback/.agent-queue/ that agent-loop.mjs picks
 // up and dispatches to Cursor/Claude Code/Codex. This is the first-class
 // "assign to agent" action — turns a pin into agent work in one call.
-export async function toolAssignPinToAgent(config, { annotationId, assignedBy } = {}, fetchRemote = null) {
-  if (!annotationId) return { error: 'annotationId is required' };
+export async function toolAssignPinToAgent(config, args = {}, fetchRemote = null) {
+  const { assignedBy } = args || {};
+  const annotationId = resolvePinIdArg(args);
+  if (!annotationId) return missingPinIdError(args);
 
   const allData = await readAllAnnotations(config, fetchRemote);
 
@@ -4267,10 +4289,11 @@ export async function toolCreateAgentPin(config, {
   };
 }
 
-export async function toolFixAndResolve(config, { annotationId, fixDescription, filePath, lineNumber, commitSha, branchName, prUrl }, fetchRemote = null) {
-  if (!annotationId || !fixDescription) {
-    return { error: 'annotationId and fixDescription are required' };
-  }
+export async function toolFixAndResolve(config, args, fetchRemote = null) {
+  const { fixDescription, filePath, lineNumber, commitSha, branchName, prUrl } = args || {};
+  const annotationId = resolvePinIdArg(args);
+  if (!annotationId) return missingPinIdError(args);
+  if (!fixDescription) return { error: 'fixDescription is required' };
 
   const allData = await readAllAnnotations(config, fetchRemote);
 
@@ -4578,6 +4601,14 @@ export async function toolLinkPinDeploy(config, { annotationId, deployUrl, deplo
 
 export const REVIEW_PIN_APPROVAL_NOTE = 'Pins in mode "review" are open findings nobody has approved yet: show each one to the user, call approve_pin only for the ones the user wants fixed, and implement a pin only after it is approved (claim_pin, make the change, fix_and_resolve).';
 
+// The read-only example pin seeded on a first project. Same identity rule as
+// supabase/functions/_shared/onboarding-demo.ts: seeded id prefix plus tag, so
+// a real pin someone tagged "demo" stays real.
+export function isOnboardingDemoPin(pin) {
+  return typeof pin?.id === 'string' && pin.id.startsWith('ann_demo_') &&
+    Array.isArray(pin.tags) && pin.tags.includes('demo');
+}
+
 export async function toolGetActionablePins(config, { projectId, mode, mentionedUser } = {}, fetchRemote = null) {
   const allData = await readAllAnnotations(config, fetchRemote);
   const actionable = [];
@@ -4646,6 +4677,10 @@ export async function toolGetActionablePins(config, { projectId, mode, mentioned
       }
 
       if (!pinMode) continue;
+      // The untouched onboarding DEMO pin is a read-only example: list it, but
+      // never count it as work. A person approving or assigning it moves it
+      // out of 'review' and it then counts like any pin.
+      if (pinMode === 'review' && isOnboardingDemoPin(ann)) pinMode = 'demo';
 
       // Optional filters (supports string ID or Set of IDs)
       if (!matchesProject(ann.projectId, projectId)) continue;
@@ -4665,7 +4700,8 @@ export async function toolGetActionablePins(config, { projectId, mode, mentioned
         projectId: ann.projectId || null,
         status: ann.status,
         action: ann.action,
-        mode: pinMode,           // 'auto-agent' | 'follow-up' | 'review'
+        mode: pinMode,           // 'auto-agent' | 'follow-up' | 'review' | 'demo'
+        ...(pinMode === 'demo' ? { demo: true } : {}),
         element: {
           lwcComponent: ann.element?.lwcComponent,
           selector: ann.element?.selector,
@@ -4702,6 +4738,7 @@ export async function toolGetActionablePins(config, { projectId, mode, mentioned
     'preview-ready': 5,     // Awaiting commenter review
     'follow-up': 6,
     'review': 7,
+    'demo': 8,
   };
   // Sort by mode (approved first, etc.) then by age (oldest first within mode).
   // Priority secondary-sort was removed when the priority column went dormant.
@@ -4719,6 +4756,11 @@ export async function toolGetActionablePins(config, { projectId, mode, mentioned
   const autoAgentCount       = actionable.filter(p => p.mode === 'auto-agent').length;
   const followUpCount        = actionable.filter(p => p.mode === 'follow-up').length;
   const reviewCount          = actionable.filter(p => p.mode === 'review').length;
+  const demoCount            = actionable.filter(p => p.mode === 'demo').length;
+  const workCount            = actionable.length - demoCount;
+  const demoNote = demoCount
+    ? ' The DEMO pin in this list is a read-only example and is not counted: you may read it to the user, but do not claim, approve or implement it.'
+    : '';
 
   const parts = [];
   if (approvedCount)        parts.push(`${approvedCount} APPROVED — implement now`);
@@ -4744,17 +4786,17 @@ export async function toolGetActionablePins(config, { projectId, mode, mentioned
       '  2. For each pin: claim_pin → find the code using the element selector → make the change → fix_and_resolve\n' +
       '  3. Commit and push the branch\n' +
       (inProgressCount > 0 ? `\nAlso: ${inProgressCount} pin(s) already claimed but not yet resolved — finish those too.\n` : '') +
-      (actionable.length > approvedCount + inProgressCount ? `\n${actionable.length - approvedCount - inProgressCount} other pin(s) also need attention.` : '') +
+      (workCount > approvedCount + inProgressCount ? `\n${workCount - approvedCount - inProgressCount} other pin(s) also need attention.` : '') +
       (reviewCount > 0 ? `\n${REVIEW_PIN_APPROVAL_NOTE}` : '');
   } else if (inProgressCount > 0) {
     instructions = `${inProgressCount} pin(s) are claimed/in-progress but not yet resolved. Finish implementation and call fix_and_resolve for each.` +
       (reviewCount > 0 ? ` ${REVIEW_PIN_APPROVAL_NOTE}` : '');
-  } else if (actionable.length > 0) {
+  } else if (workCount > 0) {
     // 2026-11-10: open review pins (e.g. AI findings copied into a project by
     // the first crit) are not approved. "For all pins: implement" invited the
     // agent to skip the user's approval.
-    const otherCount = actionable.length - reviewCount;
-    instructions = `${actionable.length} pins awaiting attention (${summary}). ` +
+    const otherCount = workCount - reviewCount;
+    instructions = `${workCount} pins awaiting attention (${summary}). ` +
       (reviewCount > 0 ? REVIEW_PIN_APPROVAL_NOTE : '') +
       (otherCount > 0
         ? `${reviewCount > 0 ? ' For the other pins' : 'For all pins'}: read the thread, implement the change, then call fix_and_resolve({ annotationId, fixDescription }).`
@@ -4763,8 +4805,10 @@ export async function toolGetActionablePins(config, { projectId, mode, mentioned
     instructions = 'No pins are currently awaiting attention.';
   }
 
+  instructions += demoNote;
+
   return {
-    totalActionable: actionable.length,
+    totalActionable: workCount,
     breakdown: {
       approved: approvedCount,
       inProgress: inProgressCount,
@@ -4774,6 +4818,7 @@ export async function toolGetActionablePins(config, { projectId, mode, mentioned
       autoAgent: autoAgentCount,
       followUp: followUpCount,
       review: reviewCount,
+      ...(demoCount ? { demo: demoCount } : {}),
     },
     pins: actionable,
     instructions,
@@ -6541,11 +6586,11 @@ export async function toolConfigureProject(config, {
 
   const finalUrls = projects[projectId].urls;
   const snippet = `<meta name="pincushion-project" content="${projectId}">`;
-  // The embeddable widget script: one line that lets ANYONE who opens the site
-  // drop a pin — no extension install. This is the highest-leverage activation
-  // move (the binding constraint is configure→first-pin, and the extension
-  // install never happens for stakeholders). The dev's agent can paste this
-  // into the app's layout in the same turn it reads this response.
+  // The embeddable widget script: one line that lets reviewers drop a pin with no
+  // extension install. This is the highest-leverage activation move (the binding
+  // constraint is configure→first-pin, and the extension install never happens for
+  // stakeholders). The dev's agent can paste this into the app's layout in the same
+  // turn it reads this response. Who may post follows the project's comment_access.
   const widgetSnippet = `<script src="https://www.pincushion.io/widget/pin.js" data-project="${projectId}" defer></script>`;
 
   // A project ID is usable for provider custody only after the cloud has
@@ -6790,18 +6835,18 @@ export async function toolConfigureProject(config, {
     instructions: [
       `Project "${projectName}" configured (ID: ${projectId}).`,
       `Optional ownership proof only: after owner approval, add this to your app HTML head:\n  ${snippet}`,
-      `Optional embedded widget: after owner approval, paste this one line into your app's HTML (e.g. the root layout) so anyone who opens the site can drop a pin without an extension:\n  ${widgetSnippet}\nDo not modify source or CI configuration without that approval.`,
+      `Optional embedded widget: after owner approval, paste this one line into your app's HTML (e.g. the root layout) so reviewers can drop a pin without an extension. Who can post follows the project's comment access: a new project is invite-only by default (you and invited members, once signed in); only commentAccess "open" lets anyone who opens the site post:\n  ${widgetSnippet}\nDo not modify source or CI configuration without that approval.`,
       finalUrls.length
-        ? `Registered URLs:\n${finalUrls.map(u => `  • ${u}`).join('\n')}\nAnyone visiting these URLs with Pincushion installed will automatically connect to this project.`
+        ? `Registered URLs:\n${finalUrls.map(u => `  • ${u}`).join('\n')}\nWith the Pincushion extension signed in to an account on this project, these URLs connect to it automatically.`
         : `No URLs registered yet. Add them with:\n  configure_project({ name: "${projectName}", urls: ["localhost:3000", "yourapp.vercel.app"] })`,
       cloudStatus === 'synced'
         // The activation hand-off. Registering URLs is necessary but NOT sufficient
         // for the pin UI to appear: the extension scopes activation to the signed-in
         // account, so the FAB only lights up when the extension is signed into the
-        // SAME account that owns this project. Because sign-in returns the same
-        // license key per Google email, "same account" is the whole trick — and the
+        // SAME account that owns this project. Sign-in returns the same license
+        // key per email whatever the method, so "same account" is the whole trick — and the
         // #1 reason a fresh install configures a project but never sees the FAB.
-        ? `To make the pin UI appear on these URLs: open the Pincushion extension and sign in with Google using the SAME email address you used for \`npx -y pincushion-mcp@latest login\`. Same account = same workspace = the FAB activates automatically (within ~30s). No browser extension at all? Drop the embedded widget on your page instead — ask me for the Pincushion widget snippet (projectId ${projectId}) to capture a real pin with no install.`
+        ? `To make the pin UI appear on these URLs: open the Pincushion extension and sign in with the Google account that has the same email address as your Pincushion account; the pin button then appears within ~30s. No extension? Ask me for the Pincushion widget snippet (projectId ${projectId}); on an invite-only project the widget asks you to sign in first. No Google account for that email (for example you use an emailed link)? You can still work from here: ask me to review a public https page, or to file a pin for something you describe.`
         : `Not signed in, so this project is saved locally only and the extension can't see it yet. Run \`npx -y pincushion-mcp@latest login\` to sync, then sign the extension into that same account so the pin UI activates on these URLs.`,
     ].join('\n\n') + deployInstructions,
   };
@@ -7377,6 +7422,8 @@ export async function toolUpdateCritiqueContext(config, {
 export async function discoverProjectConfig(projectDir) {
   let name = null;
   const urls = new Set();
+  // True when nothing in the folder says it is a web app and localhost:3000 is a guess.
+  let guessed = false;
 
   // 1. package.json — project name + dev script port
   const pkgPath = join(projectDir, 'package.json');
@@ -7447,8 +7494,9 @@ export async function discoverProjectConfig(projectDir) {
       else if (deps['gatsby']) urls.add('http://localhost:8000');
       else if (deps['svelte'] || deps['@sveltejs/kit']) urls.add('http://localhost:5173');
       else if (deps['react-scripts']) urls.add('http://localhost:3000');
-      else urls.add('http://localhost:3000'); // safe default
+      else { guessed = urls.size === 0; urls.add('http://localhost:3000'); } // safe default
     } catch {
+      guessed = urls.size === 0;
       urls.add('http://localhost:3000'); // fallback
     }
   }
@@ -7461,6 +7509,7 @@ export async function discoverProjectConfig(projectDir) {
   return {
     name: name || projectDir.split('/').pop() || 'Untitled Project',
     urls: [...urls].filter(Boolean),
+    guessed,
   };
 }
 

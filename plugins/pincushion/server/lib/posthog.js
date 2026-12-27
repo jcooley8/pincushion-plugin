@@ -205,6 +205,7 @@ export function captureEvent(distinctId, event, properties = {}) {
 // stands in for the person until they authenticate. Persisted with mode 0600
 // next to the license key file. Never written when telemetry is disabled.
 const INSTALL_ID_RE = /^inst_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+let _installIdCreatedHere = false; // this process minted the install ID: a first start
 let _installIdCache = null; // { file, id } — resolved once per process per path
 
 // PINCUSHION_INSTALL_ID_FILE overrides the location (tests), mirroring
@@ -267,6 +268,7 @@ export function getInstallId({ file = installIdPath() } = {}) {
           try { rmSync(staged, { force: true }); } catch { /* best-effort */ }
         }
         id = generated;
+        _installIdCreatedHere = true;
       } catch (err) {
         if (err?.code !== 'EEXIST') throw err;
         id = readInstallIdFileSettled(file);
@@ -318,6 +320,18 @@ function envFlag(value) {
   return v !== '' && v !== '0' && v !== 'false';
 }
 
+// True only when this process created the install ID file, i.e. the first start
+// of the server on this machine (or after the file was removed).
+export function installIdCreatedThisProcess() {
+  return _installIdCreatedHere;
+}
+
+// Our own runs (repo agents, CI, QA scripts) set PINCUSHION_INTERNAL=1 so they
+// can be excluded from the funnel. Measurement only; it changes nothing else.
+export function detectInternal(env = process.env) {
+  return envFlag(env.PINCUSHION_INTERNAL);
+}
+
 export function detectCi(env = process.env) {
   for (const [name, provider] of CI_PROVIDERS) {
     if (envFlag(env[name])) return { ci: true, ciProvider: provider };
@@ -362,7 +376,7 @@ export function identifySignedInUser({ email, licenseKey } = {}) {
 // queryable event and not only an alias merge. Called by `pincushion login`
 // right after identifySignedInUser. The email is never an input here: the
 // server merges `lic_…` into the account's `usr_…` person (sync-annotations).
-// `source` is how the sign-in started (login, setup or claim).
+// `source` is how the sign-in started (login, setup, claim or the sign_in tool).
 export function captureLoginCompleted({ licenseKey, source = 'login', plan = null } = {}) {
   try {
     if (telemetryDisabled()) return false;
@@ -375,7 +389,7 @@ export function captureLoginCompleted({ licenseKey, source = 'login', plan = nul
       event: 'mcp_login_completed',
       properties: {
         install_id: installId,
-        source: ['login', 'setup', 'claim'].includes(source) ? source : 'login',
+        source: ['login', 'setup', 'claim', 'sign_in_tool'].includes(source) ? source : 'login',
         plan: typeof plan === 'string' ? plan.slice(0, 20) : null,
         ...detectCi(),
       },

@@ -963,6 +963,10 @@ const PINNER_CSS = `  .pc-pop{position:absolute;z-index:50;width:min(300px,84%);
   .pc-pop .pc-ok{color:#8fd6a2;font-size:13px;line-height:1.5}
 `;
 
+// How long the wall waits for a pin submit (connect, headers and body) before
+// it gives the button back.
+export const PIN_SUBMIT_TIMEOUT_MS = 20_000;
+
 function buildPinnerScript(cfg) {
   const snap = cfg.snapshot && cfg.snapshot.w > 0 && cfg.snapshot.h > 0 ? cfg.snapshot : null;
   const meta = {};
@@ -984,6 +988,25 @@ function buildPinnerScript(cfg) {
   var SNAP = ${JSON.stringify(snap ? { w: snap.w, h: snap.h } : null)};
   var RECTS = ${JSON.stringify(snap ? snap.rects || {} : {})};
   var META = ${JSON.stringify(meta)};
+  var SUBMIT_TIMEOUT_MS = ${PIN_SUBMIT_TIMEOUT_MS};
+  // Settles within SUBMIT_TIMEOUT_MS. A timeout reads as a failed reply, so the
+  // caller re-enables the button and shows the message. It is never resent
+  // automatically: the pin may already be saved, and a resend could add it twice.
+  function submitPin(options) {
+    var ctl = new AbortController();
+    var timer;
+    options.signal = ctl.signal;
+    var reply = fetch(ENDPOINT, options)
+      .then(function (res) { return res.json().then(function (b) { return { ok: res.ok, b: b }; }); });
+    var timeout = new Promise(function (resolve) {
+      timer = setTimeout(function () {
+        resolve({ ok: false, b: { message: "No reply after " + SUBMIT_TIMEOUT_MS / 1000 + " seconds. Your pin may already be saved" +
+          (REPORT ? ". Check the crit report before you pin again." : ", so pinning again could add it twice.") } });
+        ctl.abort();
+      }, SUBMIT_TIMEOUT_MS);
+    });
+    return Promise.race([reply, timeout]).finally(function () { clearTimeout(timer); });
+  }
   function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; }
   function contextBits(name, axLabel) {
     var m = META[name] || {};
@@ -1055,10 +1078,10 @@ function buildPinnerScript(cfg) {
         if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(em)) { msg.className = "pc-err"; msg.textContent = "A real email, please (never shown publicly)."; return; }
         comment = commentPrefix(name, axLabel) + comment;
         send.disabled = true; send.textContent = "Pinning…";
-        fetch(ENDPOINT, {
+        submitPin({
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ projectId: PROJECT, pageUrl: PAGE, pageTitle: document.title, name: nm, email: em, comment: comment, pin: { relX: relX, relY: relY } })
-        }).then(function (res) { return res.json().then(function (b) { return { ok: res.ok, b: b }; }); })
+        })
           .then(function (r) {
             if (r.ok && r.b && r.b.success) {
               pop.querySelectorAll("label, textarea, input, .pc-row").forEach(function (n) { n.remove(); });

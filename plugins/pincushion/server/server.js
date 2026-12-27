@@ -81,7 +81,7 @@ import { homedir } from 'os';
 import http from 'http';
 import { createHash, createHmac } from 'crypto';
 const { createFileCaptureJournal, createPrivateCaptureReportRunner } = await import('./lib/model-free-capture-report.js');
-const { captureEvent, captureException, captureConnectFailed, shutdownPostHog, detectCi, normalizeClientName, getInstallId } = await import('./lib/posthog.js');
+const { captureEvent, captureException, captureConnectFailed, shutdownPostHog, detectCi, normalizeClientName, getInstallId, installIdCreatedThisProcess, detectInternal } = await import('./lib/posthog.js');
 const { setupMcpAnalytics, flushMcpAnalytics } = await import('./lib/mcp-analytics.js');
 const { createConnectFailureTracker } = await import('./lib/connect-failure-tracker.js');
 const { classifyConnectError, classifyHttpStatus, connectFixMessage, endpointHost, isConnectionClass } = await import('./lib/connect-error-class.js');
@@ -316,7 +316,7 @@ const entrySourceReporter = createEntrySourceReporter({
   log: () => console.error('[entry-source] report failed'),
 });
 const { maybePrintOnboarding, readLocalPins, countNonBotPins, countProjectFindings, buildBootEventProps, shouldAutoOpenSignin, buildServerInstructions, buildSecondHumanNudge, shouldNudgeSecondHuman, secondHumanNudgeAlreadyShown, recordSecondHumanNudgeShown } = await import('./lib/onboarding.js');
-const { buildDemoPackets, buildDemoResolvedPayload, buildQuickstartInvitation, buildLocalOnlyBanner, buildLocalOnlySample, isEmptyPinRead, DEMO_FILE_REL, QUICKSTART_DIR_REL, DEMO_COPY_NAME } = await import('./lib/quickstart.js');
+const { buildDemoPackets, buildDemoResolvedPayload, buildQuickstartInvitation, buildLocalOnlyBanner, buildLocalOnlySample, createSigninInviteGate, MCP_SIGNIN_INVITE_STDERR, isEmptyPinRead, DEMO_FILE_REL, QUICKSTART_DIR_REL, DEMO_COPY_NAME } = await import('./lib/quickstart.js');
 const { keySourceLabel, keyLast4, buildRejectedLicenseBanner, requireProDecision, requireQuotaDecision, usageMeterBanner } = await import('./lib/license.js');
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 // Realtime and git helpers are loaded lazily to avoid hard dependency on @supabase/supabase-js
@@ -465,6 +465,17 @@ function resolveProjectFilter(explicitId) {
   if (selection.state === 'unreadable') return UNREADABLE_SELECTION_FILTER;
   if (currentProjectIds.size === 1) return [...currentProjectIds][0];   // auto-discovered single project
   return null;                                                           // ambiguous or undiscovered — no filter
+}
+
+// Notices, the approval file and agent dispatch happen without anyone asking,
+// so a folder that belongs to no project must not pick up approved pins from
+// the account's other projects. Explicit reads keep resolveProjectFilter.
+const NO_PROJECT_FILTER = Symbol('folder-without-project');
+let folderHasNoProject = false;
+function resolveAutomaticProjectFilter(explicitId) {
+  const filter = resolveProjectFilter(explicitId);
+  if (filter) return filter;
+  return folderHasNoProject && currentProjectIds.size === 0 ? NO_PROJECT_FILTER : null;
 }
 
 // The default project as an id, for callers that report or act on it rather
@@ -971,7 +982,7 @@ async function writeApprovedQueue(queue) {
 
 async function addToApprovedQueue(pin) {
   if (core.isTerminalStatus(pin.status)) return;
-  if (!matchesProjectFilter(pin.projectId || null, resolveProjectFilter())) return;
+  if (!matchesProjectFilter(pin.projectId || null, resolveAutomaticProjectFilter())) return;
   const queue = await readApprovedQueue();
   // Deduplicate by pinId
   if (!queue.approvedPins.some(p => p.pinId === pin.pinId)) {
@@ -1614,7 +1625,7 @@ async function reconcileApprovedQueue({ localOnly = false } = {}) {
     const allData = localOnly
       ? await core.readAllAnnotations(coreConfig)
       : await readAllAnnotations();
-    const projectFilter = resolveProjectFilter();
+    const projectFilter = resolveAutomaticProjectFilter();
     const pageCount = Object.keys(allData).length;
     let totalAnns = 0;
     let approvedCount = 0;
@@ -1751,7 +1762,7 @@ if (CLOUD_SYNC || resolveCloudSyncKey()) {
   // No key and cloud sync not requested: a fresh install. Don't fail silently —
   // tell the user exactly how to turn on cloud features. (Without this, a new
   // user thinks everything works while projects/pins/share-reports never sync.)
-  console.error('[pincushion] Running local-only — not signed in. Cloud projects, pins, and share reports are off. From your agent, call the sign_in tool; or run `npx -y pincushion-mcp@latest setup` in your project folder to sign in, pick a project and connect your agent.');
+  console.error('[pincushion] Running local-only — not signed in. Cloud projects, pins, and share reports are off. From your agent, call the sign_in tool; or run `npx -y pincushion-mcp@latest setup` in your project folder to sign in, pick a project and connect your agent. ' + MCP_SIGNIN_INVITE_STDERR);
 
   // A4 (first-5-users / install→signup leak): when a HUMAN runs this interactively
   // in a terminal — not an IDE spawning it over a stdio pipe, not CI — auto-open
@@ -1847,6 +1858,9 @@ function localOnlyModeBanner() {
 // setup command on EVERY empty call (not once per process), so whichever read
 // tool the agent tries first ends in a visible pin and a clear next step.
 const LOCAL_SAMPLE_TOOLS = new Set(['get_actionable_pins', 'get_annotations', 'get_feedback_summary']);
+// Once per server session: only the first sample carries the signup link.
+const nextSigninInvite = createSigninInviteGate();
+
 function maybeAttachLocalOnlySample(name, result) {
   if (SYNC_SERVER_URL || !LOCAL_SAMPLE_TOOLS.has(name)) return false;
   if (process.env.PINCUSHION_NO_ONBOARDING === '1') return false;
@@ -1859,7 +1873,7 @@ function maybeAttachLocalOnlySample(name, result) {
   } catch {
     return false;
   }
-  result.localOnlySample = buildLocalOnlySample();
+  result.localOnlySample = buildLocalOnlySample({ invite: nextSigninInvite() });
   return true;
 }
 
@@ -1918,7 +1932,7 @@ function maybeAttachFirstPinNudge(result) {
   return result;
 }
 
-function drainNotifications(projectFilter = resolveProjectFilter()) {
+function drainNotifications(projectFilter = resolveAutomaticProjectFilter()) {
   if (pendingNotifications.length === 0) return '';
 
   const notes = [];
@@ -2037,7 +2051,7 @@ async function refreshPinsFile({ background = false } = {}) {
       const pinsRaw = await readFile(pinsPath, 'utf8');
       const pinsData = JSON.parse(pinsRaw);
       const allPins = [...(pinsData.open || []), ...(pinsData.resolved || []), ...(pinsData.terminal || [])];
-      const projectFilter = resolveProjectFilter();
+      const projectFilter = resolveAutomaticProjectFilter();
       const statusCounts = {};
       for (const p of allPins) { statusCounts[p.status] = (statusCounts[p.status] || 0) + 1; }
       console.error(`[trigger] pins.json has ${allPins.length} total pins. Statuses: ${JSON.stringify(statusCounts)}`);
@@ -2236,6 +2250,11 @@ async function reconcileStartupProjectIdentity(discovered) {
   } else if (identity.status === 'none') {
     if (!AUTO_REGISTER_PROJECT_ON_STARTUP) {
       console.error('[auto-discover] Skipped unmatched startup project registration because --no-auto-register-project is set; use configure_project to register explicitly.');
+    } else if (discovered.guessed) {
+      folderHasNoProject = true;
+      // Scratch folders, worktrees and test directories used to each leave an
+      // empty localhost:3000 project in the account.
+      console.error('[auto-discover] No web app or URL found in this folder, so no project was registered; use configure_project to register one.');
     } else {
       // New projects are written only after the authenticated cloud PUT
       // succeeds. An inferred display name is never used to claim an existing
@@ -2331,6 +2350,9 @@ function captureBootEvent({ nonBotPinCount, client, extra = {} }) {
           cloudActive: !!bootKey,
           ...detectCi(),
           client,
+          // getInstallId() runs first so a freshly minted ID counts as a first start.
+          firstStart: Boolean(getInstallId()) && installIdCreatedThisProcess(),
+          internal: detectInternal(),
         }),
         installId: getInstallId(),
         ...(INSTALL_REF ? { installRef: INSTALL_REF } : {}),
@@ -3195,7 +3217,10 @@ async function toolGetComponentFeedback({ componentName }) {
   return recordJourneyReads(result, 'get_component_feedback');
 }
 
-async function toolResolveAnnotation({ annotationId, comment, resolvedBy }) {
+async function toolResolveAnnotation(args = {}) {
+  const { comment, resolvedBy } = args || {};
+  const annotationId = core.resolvePinIdArg(args);
+  if (!annotationId) return core.missingPinIdError(args);
   const result = await withAuthoritativeExistingPinOperation(
     () => core.toolResolveAnnotation(coreConfig, { annotationId, comment, resolvedBy }, SYNC_SERVER_URL ? fetchRemoteAnnotations : null),
   );
@@ -3458,7 +3483,10 @@ async function pincushionPendingBanner() {
 
 // ─── Fix and Resolve Tool ─────────────────────────────────────────────────────
 
-async function toolFixAndResolve({ annotationId, fixDescription, filePath, lineNumber, commitSha, branchName, prUrl }) {
+async function toolFixAndResolve(args = {}) {
+  const { fixDescription, filePath, lineNumber, commitSha, branchName, prUrl } = args || {};
+  const annotationId = core.resolvePinIdArg(args);
+  if (!annotationId) return core.missingPinIdError(args);
   const result = await withAuthoritativeExistingPinOperation(
     () => core.toolFixAndResolve(coreConfig, { annotationId, fixDescription, filePath, lineNumber, commitSha, branchName, prUrl }, SYNC_SERVER_URL ? fetchRemoteAnnotations : null),
   );
@@ -3898,7 +3926,7 @@ async function toolGetSetupInstructions() {
       pro_tier: 'Unlimited projects and pins, 90-day retention, 10s sync interval'
     },
     no_extension_fallback: {
-      description: 'No browser extension? After owner approval, paste this one line into your app HTML (e.g. the root layout) and anyone who opens the site can drop a pin — no install. The widget captures the element selector, DOM snippet, and viewport (same work-packet fields as the extension), renders a sidebar of pins with threaded comments, and signs stakeholders in with Google for their avatar. Do not modify source or CI without that approval.',
+      description: 'No browser extension? After owner approval, paste this one line into your app HTML (e.g. the root layout) and reviewers can drop a pin with no install. Who can post follows the project comment access: a new project is invite-only by default (owner and invited members, once signed in); only commentAccess "open" lets anyone who opens the site post. The widget captures the element selector, DOM snippet, and viewport (same work-packet fields as the extension), renders a sidebar of pins with threaded comments, and signs stakeholders in. Do not modify source or CI without that approval.',
       snippet: `<script src="https://www.pincushion.io/widget/pin.js" data-project="${activeProjectId}" defer></script>`,
       projectId: activeProjectId,
       docs: 'https://www.pincushion.io/docs',
@@ -4275,7 +4303,10 @@ async function toolGetTimeToFixMetrics({ projectId, scope } = {}) {
 
 // ─── Assign Pin to Agent (A2) ────────────────────────────────────────────────
 
-async function toolAssignPinToAgent({ annotationId, assignedBy } = {}) {
+async function toolAssignPinToAgent(args = {}) {
+  const { assignedBy } = args || {};
+  const annotationId = core.resolvePinIdArg(args);
+  if (!annotationId) return core.missingPinIdError(args);
   const result = await withAuthoritativeExistingPinOperation(
     () => core.toolAssignPinToAgent(coreConfig, { annotationId, assignedBy }, SYNC_SERVER_URL ? fetchRemoteAnnotations : null),
   );
@@ -5918,7 +5949,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: 'confirm_project_setup',
-      description: 'Create or update the project after one explicit confirm. The name comes from the detected site or repo. Requires confirmed: true and the proposalId from propose_project_setup. Pass active true to mark a new project active. Omit active and the first project on the account defaults to active. Allow does not create a project. A mismatch returns the fresh proposal instead of writing. Needs sign_in: the project counts as confirmed only after your Pincushion account accepts the registration; otherwise it returns an error with the reason (for example a plan limit) and confirms nothing. Once confirmed, it is saved for this folder and the signed-in account in .feedback/.first-crit/setup-project.json and is the default project of start_first_crit and of list_setup_pins, get_actionable_pins, implement_approved_pins, get_implementation_packet, get_annotations, get_feedback_summary and get_time_to_fix_metrics, also after a restart; if it cannot be saved the answer says so (selectionSaved: false) and it is not the default. The detected URLs the user confirmed count for start_first_crit even if an agent added them earlier. A folder already configured with --project-id or PINCUSHION_PROJECT_ID keeps that project: confirming changes nothing there, and another projectId returns folder_configured_for_other_project.',
+      description: 'Create or update the project after one explicit confirm. The name comes from the detected site or repo. Requires confirmed: true and the proposalId from propose_project_setup. Pass active true to mark a new project active. Omit active and a new project is active whenever the plan has room: always on trial, Pro or Team, and on Free when no other project is active. Allow does not create a project. A mismatch returns the fresh proposal instead of writing. Needs sign_in: the project counts as confirmed only after your Pincushion account accepts the registration; otherwise it returns an error with the reason (for example a plan limit) and confirms nothing. Once confirmed, it is saved for this folder and the signed-in account in .feedback/.first-crit/setup-project.json and is the default project of start_first_crit and of list_setup_pins, get_actionable_pins, implement_approved_pins, get_implementation_packet, get_annotations, get_feedback_summary and get_time_to_fix_metrics, also after a restart; if it cannot be saved the answer says so (selectionSaved: false) and it is not the default. The detected URLs the user confirmed count for start_first_crit even if an agent added them earlier. A folder already configured with --project-id or PINCUSHION_PROJECT_ID keeps that project: confirming changes nothing there, and another projectId returns folder_configured_for_other_project.',
       inputSchema: {
         type: 'object',
         required: ['confirmed', 'proposalId'],
@@ -5926,7 +5957,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           confirmed: { type: 'boolean', description: 'Must be true. This is the one confirmation.' },
           proposalId: { type: 'string', description: 'proposalId from propose_project_setup.' },
           projectId: { type: 'string', description: 'Optional existing project id to update instead of creating another project.' },
-          active: { type: 'boolean', description: 'Whether this new project is active. Only an active project can invite, collect pins, run crits, and connect an agent. Omit it and the first confirmed project defaults to active.' }
+          active: { type: 'boolean', description: 'Whether this new project is active. Only an active project can invite, collect pins, run crits, and connect an agent. Omit it and the project is active whenever the plan has room: always on trial, Pro or Team, and on Free when no other project is active.' }
         }
       }
     },
@@ -5968,7 +5999,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: 'invite_teammate',
-      description: 'Create one shareable invite link for a teammate. Commenter is free and the default. The result is the join URL. Editor invites use a paid seat.',
+      description: 'Create one shareable invite link for a teammate. Commenter is free and the default. The result is the join URL. An Editor uses a developer seat only once they connect a coding agent.',
       inputSchema: {
         type: 'object',
         required: ['projectId'],
@@ -6144,7 +6175,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: 'get_actionable_pins',
-      description: 'Get all pins waiting for developer attention. Returns three categories: (1) "auto-agent" — pins explicitly sent to the agent via "Send to Agent"; (2) "follow-up" — previously implemented pins with new user comments; (3) "review" — open reviewer comments that a developer has not yet picked up (the standard team collaboration queue). Use this as your starting point for both auto-agent workflows and manual review sessions.',
+      description: 'Get all pins waiting for developer attention. Returns three categories: (1) "auto-agent" — pins explicitly sent to the agent via "Send to Agent"; (2) "follow-up" — previously implemented pins with new user comments; (3) "review" — open reviewer comments that a developer has not yet picked up (the standard team collaboration queue). Use this as your starting point for both auto-agent workflows and manual review sessions. The read-only onboarding DEMO pin is listed with demo: true and is not counted in totalActionable.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -6219,7 +6250,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: 'add_member',
-      description: 'Add a collaborator to a Pincushion project. Developers consume a paid seat and can implement pins. Commenters are free and unlimited. Returns an upgrade prompt if the seat limit is reached.',
+      description: 'Add a collaborator to a Pincushion project. Developers can implement pins and use a developer seat only once they connect a coding agent. Commenters are free and unlimited.',
       inputSchema: {
         type: 'object',
         required: ['projectId', 'email', 'role'],
@@ -6227,7 +6258,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           projectId: { type: 'string', description: 'The project ID' },
           email: { type: 'string', description: 'Email of the person to add' },
           name: { type: 'string', description: 'Display name (defaults to email prefix)' },
-          role: { type: 'string', enum: ['developer', 'commenter'], description: 'Role: "developer" (paid seat, can implement) or "commenter" (free, can drop pins and comment)' }
+          role: { type: 'string', enum: ['developer', 'commenter'], description: 'Role: "developer" (can implement; uses a seat once they connect a coding agent) or "commenter" (free, can drop pins and comment)' }
         }
       }
     },
@@ -6256,7 +6287,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: 'create_invite_link',
-      description: 'Generate a Figma-style shareable invite URL for a project. The recipient opens it, enters their name + email, and joins as the specified role. Returns the share URL plus expiry. Owners can mint Editor and Commenter links; Editors can mint Commenter links only. Editor links consume a paid seat on redemption.',
+      description: 'Generate a Figma-style shareable invite URL for a project. The recipient opens it, enters their name + email, and joins as the specified role. Returns the share URL plus expiry. Owners can mint Editor and Commenter links; Editors can mint Commenter links only. Joining as Editor uses no seat; a developer seat is used once that person connects a coding agent.',
       inputSchema: {
         type: 'object',
         required: ['projectId'],
@@ -6271,7 +6302,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: 'create_share_report',
-      description: 'Mint a public read-only crit report link (pincushion.io/r/<token>) for a project: numbered pins with threads, screenshots, status, and the branch/PR/deploy/AI-verification trail. Anyone with the link can view it — no extension, no account, nothing to install. Free on every plan. Perfect for handing a design crit to a founder/client, or showing stakeholders what shipped. Optionally scope to a single page URL. Links never expire unless expiresInDays is set; viewers see live pin status.',
+      description: 'Mint a crit report link (pincushion.io/r/<token>) for a project: numbered pins with threads, screenshots, status, and the branch/PR/deploy/AI-verification trail. Anyone with a public link can view it, with no extension, no account and nothing to install. A new public link also lets anyone holding it add a pin or reply with just a name, so tell the user it is not view-only (an owner or editor can turn guest pins off on the link; project_members links never allow guests). Free on every plan. Perfect for handing a design crit to a founder/client, or showing stakeholders what shipped. Optionally scope to a single page URL. Links never expire unless expiresInDays is set; viewers see live pin status.',
       inputSchema: {
         type: 'object',
         required: ['projectId'],
@@ -6914,7 +6945,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     // The banner surfaces pending bot work (replies + critiques) so the
     // queue-and-poll latency stays "next IDE session" and not "whenever
     // the dev remembers".
-    const notifications = drainNotifications(resolveProjectFilter(args.projectId));
+    const notifications = drainNotifications(resolveAutomaticProjectFilter(args.projectId));
     const aiBanner = await pincushionPendingBanner();
     const localOnlyBanner = localOnlyModeBanner();
     const invalidBanner = invalidLicenseBanner();

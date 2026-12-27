@@ -503,6 +503,26 @@ export function buildSignInRequiredExit() {
   ].join('\n');
 }
 
+// What a coding agent should do when it was told to run `setup` (the app's
+// "Copy setup prompt") and its shell cannot answer the wizard. It adds the same
+// keyless local server the app's install links use, then signs in through the
+// sign_in tool. The path is absolute because many agents keep MCP settings per
+// user, where "." is not this repository. Never prints a key.
+const PRINTABLE_PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
+export function buildAgentConnectSteps({ cwd = process.cwd(), projectId } = {}) {
+  const args = ['-y', 'pincushion-mcp@latest', '--project-dir', resolve(cwd)];
+  if (PRINTABLE_PROJECT_ID.test(String(projectId || ''))) args.push('--project-id', String(projectId));
+  return [
+    'Coding agents: you can finish without this wizard.',
+    '  1. Add this MCP server to your own user-level MCP settings, not to a file in the repository.',
+    '     If your settings use another format, keep the same command and args:',
+    `     ${JSON.stringify({ mcpServers: { pincushion: { command: 'npx', args } } })}`,
+    '  2. If the Pincushion tools do not appear, ask the person to restart you, then continue.',
+    '  3. Call the sign_in tool, give the person the link it returns, and call sign_in again once they have signed in.',
+    '  4. Call get_actionable_pins to list the pins.',
+  ].join('\n');
+}
+
 export function buildManualSteps() {
   return [
     'Pincushion setup needs an interactive terminal. To see a pin with no account, add `npx -y pincushion-mcp@latest` to your agent and ask "Show my Pincushion pins", or call start_quickstart_demo.',

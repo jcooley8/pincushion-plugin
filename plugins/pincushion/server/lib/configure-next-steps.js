@@ -16,13 +16,13 @@ export function hasLocalhostUrl(urls) {
 
 export function configureNextSteps({ projectId, urls, widgetSnippet } = {}) {
   const steps = [
-    `Next, right now: call get_actionable_pins${projectId ? ` with projectId "${projectId}"` : ''} and tell the owner what is there. That confirms this agent is connected and shows any pins already on the project.`,
+    `Next, right now: call list_setup_pins${projectId ? ` with projectId "${projectId}"` : ''} and tell the owner what is there. That confirms this agent is connected and shows any pins already on the project.`,
   ];
   if (hasLocalhostUrl(urls) && widgetSnippet) {
     steps.push(
-      'This project runs on localhost. The quickest way to drop a real pin there is the Pincushion widget: ask the owner if you can add this one line to the app\'s root layout or index.html, then have them reload the localhost page, click the pin button and drop one:\n' +
+      'This project runs on localhost. The quickest way to drop a real pin there is the Pincushion widget: ask the owner if you can add this one line to the app\'s root layout or index.html, then have them reload the localhost page, click the pin button and drop one (on an invite-only project, the default for a new one, the widget asks you to sign in with an owner or member account first):\n' +
       `  ${widgetSnippet}\n` +
-      'After they drop a pin, call get_actionable_pins again and work on it. Prefer the browser extension? It works on localhost too once it is signed in to the same account.',
+      'After they drop a pin, call list_setup_pins again and work on it. Prefer the browser extension? It works on localhost too once it is signed in to the same account.',
     );
   }
   return steps;
@@ -33,7 +33,7 @@ export function configureNextSteps({ projectId, urls, widgetSnippet } = {}) {
 // Failed or partial results are returned unchanged.
 //
 // The read-pins and widget steps only work for a project the Pincushion cloud
-// has: the widget and get_actionable_pins both look the project up there. When
+// has: the widget and list_setup_pins both look the project up there. When
 // cloud registration did not happen (not signed in, plan limit, auth or network
 // error), cloudSync says why and those steps are left out, so the agent is not
 // sent to edit source for a pin that cannot be saved. The update notice still

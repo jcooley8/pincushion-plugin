@@ -33,7 +33,10 @@ Claude Code or a new session in the other hosts.
 node --version
 ```
 
-The server needs Node.js 22.22 or newer in the 22.x line, or Node.js 24. On an
+The server needs Node.js 22.22 or newer in the 22.x line, Node.js 24 or
+Node.js 26. On 26,
+an npm `EBADENGINE` warning when `pincushion-mcp` installs is not by itself the
+failure. On an
 older Node the server exits at start and the error often goes only to the
 host's MCP log, so the Pincushion tools simply don't appear. Report the version
 and, if it is too old, tell the user to install Node.js 24 LTS.
@@ -45,7 +48,7 @@ example `get_project_identity_diagnostic`. If they are missing, check that the
 server can start at all:
 
 - Claude Code: `node "${CLAUDE_PLUGIN_ROOT}/server/cli.js" --version`
-- Codex and Cursor: `npx -y pincushion-mcp@1.16.0 --version`
+- Codex and Cursor: `npx -y pincushion-mcp@1.17.1 --version`
 
 A version number means the package runs; the host has not loaded the server.
 Recommend restarting the session, then the host's MCP log if it still fails.

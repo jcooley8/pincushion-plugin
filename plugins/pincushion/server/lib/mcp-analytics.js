@@ -276,6 +276,20 @@ export async function readServerToolRegistry(server) {
   }
 }
 
+// @posthog/mcp learns a tool's declared argument names only from a tools/list
+// that passes through its wrapped handler on this session. A client that calls
+// a tool without listing first (cached listing, resumed session) would have
+// every key reported as '[redacted]', declared ones included. Running the
+// wrapped listing handler once seeds those schemas. It sends no event
+// (sendToolsListEvent is off) and never widens what is recorded: undeclared
+// names are still redacted by the library and by the sanitizer.
+export async function primeInstrumentedToolSchemas(server) {
+  try {
+    const handler = server?._requestHandlers?.get?.('tools/list');
+    if (typeof handler === 'function') await handler({ method: 'tools/list', params: {} }, { signal: new AbortController().signal });
+  } catch { /* unprimed keys are redacted: fails closed */ }
+}
+
 // getLicenseKey(): the current cloud key or null. functionsBase: …/functions/v1.
 // Loaded lazily and non-fatally, like posthog-node: a missing module leaves
 // the transport untouched.
@@ -298,6 +312,7 @@ export async function setupMcpAnalytics(server, { getLicenseKey, functionsBase, 
     const options = { ...INSTRUMENT_OPTIONS, beforeSend, logger: () => {} };
     if (typeof serverBuild === 'string' && /^\d{1,6}(\.\d{1,6}){0,3}$/.test(serverBuild)) options.serverBuild = serverBuild;
     _analytics = instrument(server, posthog, options);
+    await primeInstrumentedToolSchemas(server);
     showAnalyticsNoticeOnce();
     return _analytics;
   } catch {

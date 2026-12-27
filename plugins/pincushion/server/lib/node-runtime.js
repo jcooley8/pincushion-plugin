@@ -8,11 +8,12 @@
 
 import { writeSync } from 'fs';
 
-// SUPPORTED_NODE_ENGINE is the declared, CI-verified window (Node 22.22+ and
-// 24). The runtime gate below only refuses releases older than 22.22: newer
-// Node releases (25, 26, ...) start normally, with npm's engines advisory.
-export const SUPPORTED_NODE_ENGINE = '^22.22.0 || ^24.0.0';
-export const SUPPORTED_NODE_LABEL = 'Node.js 22.22+ or Node.js 24';
+// SUPPORTED_NODE_ENGINE is the declared window: Node 22.22+, 24 and 26. CI
+// verifies 22 and 24; 26 is checked when PINCUSHION_NODE26_BIN is set. The
+// runtime gate below only refuses releases older than 22.22: other newer Node
+// releases (25, 27, ...) start normally, with npm's engines advisory.
+export const SUPPORTED_NODE_ENGINE = '^22.22.0 || ^24.0.0 || ^26.0.0';
+export const SUPPORTED_NODE_LABEL = 'Node.js 22.22+, 24 or 26';
 // The refusal message names the releases that work and one way to get each.
 // `nvm install 22` installs the newest 22.x, which is 22.22 or later.
 export const NODE_UPGRADE_COMMAND = 'nvm install 24 && nvm use 24';
@@ -37,7 +38,7 @@ export function unsupportedNodeMessage(version, command) {
   return [
     'Pincushion needs ' + SUPPORTED_NODE_LABEL + '. You are running Node.js v' + String(version).replace(/^v/, '') + '.',
     '',
-    'Versions that work: Node.js 24 (LTS), or Node.js 22.22 and later 22.x.',
+    'Versions that work: Node.js 24 or 26, or Node.js 22.22 and later 22.x.',
     'Versions that do not: Node.js 20 and older, and Node.js 22.0 to 22.21.',
     '',
     'To fix it, install Node.js 24 LTS from ' + NODE_DOWNLOAD_URL,

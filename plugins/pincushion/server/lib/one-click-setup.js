@@ -150,7 +150,7 @@ export function decorateSetupPins(result) {
   return {
     ...source,
     pins,
-    count: pins.length,
+    count: pins.filter((pin) => !pin.demo).length,
     empty,
     ...(empty ? {
       message: 'No pins yet. If a crit is still running, poll get_first_crit_status. A localhost URL is not sent to the Pincushion crit worker.',
@@ -247,7 +247,7 @@ export async function queuePublicCrit(url, fetchImpl = fetch, { email, critUrl =
     status: typeof body.status === 'string' ? body.status : 'queued',
     token,
     reportUrl: typeof body.reportUrl === 'string' ? body.reportUrl : null,
-    message: 'Pincushion AI is reviewing this page for your account. It usually takes 2 to 4 minutes, longer for big pages. Poll get_first_crit_status with this token.',
+    message: 'Pincushion AI is reviewing this page for your account. Usually 1 to 2 minutes, sometimes up to 4. Poll get_first_crit_status with this token.',
     poll: { tool: 'get_first_crit_status', token },
   };
 }

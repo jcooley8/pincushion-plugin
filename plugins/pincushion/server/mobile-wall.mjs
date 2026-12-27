@@ -32,6 +32,35 @@ import {
 const DEFAULT_OUT = 'crit-wall';
 const DEFAULT_FUNCTION_BASE = 'https://dpsqzszdviltqvethxbr.supabase.co/functions/v1';
 
+// Per-call deadlines for `publish`. Each covers the whole call: connect,
+// headers and body. The snapshot upload sends up to ~7 MB of base64, so it
+// gets the longest budget.
+export const CLOUD_DEADLINES_MS = Object.freeze({
+  fetchPins: 30_000,
+  uploadSnapshot: 120_000,
+  updatePin: 30_000,
+});
+
+// Run one cloud call under a deadline. The race, not the signal alone, ends the
+// wait: on Node 22 an aborted fetch can still hang on a body that stalls after
+// its headers. A timed-out call is never retried here; `hint` tells the user
+// what state it may have left behind.
+async function withDeadline(ms, step, hint, call) {
+  const controller = new AbortController();
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(Object.assign(new Error(`${step} timed out after ${ms / 1000}s. ${hint}`), { timedOut: true }));
+      controller.abort();
+    }, ms);
+  });
+  try {
+    return await Promise.race([call(controller.signal), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function automationFlowPath(screen) {
   const explicit = screen?.maestroFlow;
   if (explicit) return explicit;
@@ -123,11 +152,11 @@ function publicUrlFrom(text) {
   return m ? m[1].replace(/[),.;]+$/, '') : '';
 }
 
-async function fetchCloudAnnotations(ctx, { baseUrl, key, projectId, pageUrl }) {
+async function fetchCloudAnnotations(ctx, { baseUrl, key, projectId, pageUrl, signal }) {
   const url = new URL(`${baseUrl}/sync-annotations`);
   if (projectId) url.searchParams.set('project_id', projectId);
   if (pageUrl) url.searchParams.set('pageUrl', pageUrl);
-  const res = await ctx.fetch(url, { headers: { Accept: 'application/json', 'x-license-key': key } });
+  const res = await ctx.fetch(url, { headers: { Accept: 'application/json', 'x-license-key': key }, signal });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.message || data.error || `sync-annotations HTTP ${res.status}`);
   return data.annotations || [];
@@ -168,10 +197,11 @@ function buildSnapshotHotspots({ config, hotspots = {}, target = {} } = {}) {
   return out;
 }
 
-async function uploadSnapshot(ctx, { baseUrl, key, projectId, pageUrl, snapshotPath, contentType, width, height, pinPositions, hotspots, captureContext }) {
+async function uploadSnapshot(ctx, { baseUrl, key, projectId, pageUrl, snapshotPath, contentType, width, height, pinPositions, hotspots, captureContext, signal }) {
   const imageB64 = readFileSync(snapshotPath).toString('base64');
   const res = await ctx.fetch(`${baseUrl}/upload-screenshot`, {
     method: 'POST',
+    signal,
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'x-license-key': key },
     body: JSON.stringify({
       kind: 'page',
@@ -195,7 +225,7 @@ function doneStatus(status) {
   return status === 'implemented' || status === 'resolved';
 }
 
-async function pushAnnotationUpdate(ctx, { baseUrl, key, annotation, patch }) {
+async function pushAnnotationUpdate(ctx, { baseUrl, key, annotation, patch, signal }) {
   const body = {
     ...annotation,
     id: annotation.id,
@@ -207,6 +237,7 @@ async function pushAnnotationUpdate(ctx, { baseUrl, key, annotation, patch }) {
   };
   const res = await ctx.fetch(`${baseUrl}/sync-annotations`, {
     method: 'POST',
+    signal,
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'x-license-key': key },
     body: JSON.stringify(body),
   });
@@ -586,12 +617,16 @@ async function runPublish(args, ctx) {
   const cloud = !args['no-cloud'] && !!projectId && !!pageUrl && !!key;
   let annotations = [];
   let cloudError = '';
+  let pinReadTimedOut = false;
   if (cloud) {
     try {
-      annotations = await fetchCloudAnnotations(ctx, { baseUrl, key, projectId, pageUrl });
+      annotations = await withDeadline(ctx.deadlines.fetchPins, 'Fetching cloud pins (GET sync-annotations)',
+        'No pins were changed. Check your connection, then run publish again.',
+        (signal) => fetchCloudAnnotations(ctx, { baseUrl, key, projectId, pageUrl, signal }));
       output.write(`Fetched ${annotations.length} cloud pin${annotations.length === 1 ? '' : 's'} for ${pageUrl}\n`);
     } catch (e) {
       cloudError = firstLine(e);
+      pinReadTimedOut = !!e.timedOut;
       output.write(`Could not fetch cloud pins: ${cloudError}\n`);
     }
   } else {
@@ -636,7 +671,9 @@ async function runPublish(args, ctx) {
       upload = { skipped: args['dry-run'] ? 'dry run' : '--no-upload' };
     } else {
       try {
-        upload = await uploadSnapshot(ctx, {
+        upload = await withDeadline(ctx.deadlines.uploadSnapshot, 'Uploading the page snapshot (POST upload-screenshot)',
+          'It may still have been saved: check the report before you run publish again.', (signal) => uploadSnapshot(ctx, {
+          signal,
           baseUrl,
           key,
           projectId,
@@ -648,7 +685,7 @@ async function runPublish(args, ctx) {
           pinPositions,
           hotspots: snapshotHotspots,
           captureContext: { deviceClass: 'mobile', cssWidth: target.width, cssHeight: target.height, orientation: target.width > target.height ? 'landscape' : 'portrait', platform: 'iOS simulator', browser: 'native-app' },
-        });
+        }));
         output.write(`Uploaded page snapshot with ${upload.pinsPlaced} positioned pin${upload.pinsPlaced === 1 ? '' : 's'}.\n`);
       } catch (e) {
         upload = { error: firstLine(e) };
@@ -699,7 +736,9 @@ async function runPublish(args, ctx) {
       }
       if (!Object.keys(patch).length) continue;
       try {
-        await pushAnnotationUpdate(ctx, { baseUrl, key, annotation: ann, patch });
+        await withDeadline(ctx.deadlines.updatePin, 'Updating the pin (POST sync-annotations)',
+          'The update may still have been applied: check the pin before you run publish again.',
+          (signal) => pushAnnotationUpdate(ctx, { baseUrl, key, annotation: ann, patch, signal }));
         updates.push({ annotationId: ann.id, status: patch.status || status, deployUrl: patch.deployUrl || '', verificationStatus: patch.verificationStatus || '' });
       } catch (e) {
         updates.push({ annotationId: ann.id, error: firstLine(e) });
@@ -726,9 +765,13 @@ async function runPublish(args, ctx) {
   // requested-but-impossible cloud actions all mean the publish did not do
   // what was asked — never report success for a partial run.
   const failedUpdates = updates.filter((u) => u.error);
-  if (failedUpdates.length) output.write(`${failedUpdates.length} pin update(s) failed — see publish-manifest.json.\n`);
+  if (failedUpdates.length) {
+    for (const u of failedUpdates) output.write(`Pin ${u.annotationId}: ${u.error}\n`);
+    output.write(`${failedUpdates.length} pin update(s) failed — see publish-manifest.json.\n`);
+  }
   const cloudActionFailure = cloudActionsRequested && !args['dry-run'] && (!cloud || !!cloudError);
-  return (upload?.error || failedUpdates.length || cloudActionFailure) ? 1 : 0;
+  // A stalled pin read used to hang the run, so it must not pass as success now.
+  return (upload?.error || failedUpdates.length || cloudActionFailure || pinReadTimedOut) ? 1 : 0;
 }
 
 // ─── entry ───────────────────────────────────────────────────────────────────
@@ -739,6 +782,7 @@ export async function runMobileWall(argv = [], opts = {}) {
     exec: opts.exec || defaultExec,
     fetch: opts.fetch || ((...a) => globalThis.fetch(...a)),
     cwd: opts.cwd || process.cwd(),
+    deadlines: { ...CLOUD_DEADLINES_MS, ...opts.deadlines },
     sleep: opts.sleep || ((ms) => new Promise((r) => setTimeout(r, ms))),
   };
   const args = parseArgs(argv);
